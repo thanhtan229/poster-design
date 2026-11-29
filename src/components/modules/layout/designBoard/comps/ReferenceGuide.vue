@@ -201,6 +201,8 @@ function importMaterials(payload: MaterialImport) {
   }
   canvas.updatePageData({ key: 'materialSession', value: undefined })
   canvas.updatePageData({ key: 'backgroundImage', value: payload.background })
+  // [TINIX] Record ZIP provenance in the same history entry as the imported layers.
+  if (payload.archive && layers.length) canvas.updatePageData({ key: 'materialArchiveCollage', value: true })
   save(payload.guide)
   // [TINIX] Keep the user's subject if present, or create a replaceable cutout slot from the manifest.
   const subjects = widgets.dWidgets.filter(layer => layer.parent === page.uuid && !layer.isContainer &&

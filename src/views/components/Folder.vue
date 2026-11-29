@@ -30,7 +30,7 @@
         <el-dropdown-item @click="$emit('select', 'saveAs')">{{ $t('tinix.ui.project.save_as') }}</el-dropdown-item>
         <!-- [TINIX] Lưu mẫu: "Lưu đè" khi trang mở từ một mẫu, "Lưu thành mẫu mới" (tên tự đặt theo mã số). Mẫu chỉ lưu bố cục: ảnh tải lên thành khung trống (template-sanitize.ts) -->
         <el-dropdown-item v-if="templateSource || tempEditing" divided @click="$emit('select', 'overwriteTemplate')">{{ $t('tinix.ui.templateSave.overwrite', { name: templateSource?.name || '' }) }}</el-dropdown-item>
-        <el-dropdown-item :divided="!(templateSource || tempEditing)" @click="$emit('select', 'saveAsTemplate')">{{ $t('tinix.ui.templateSave.save_new') }}</el-dropdown-item>
+        <el-dropdown-item :disabled="savingNewTemplate" :divided="!(templateSource || tempEditing)" @click="$emit('select', 'saveAsTemplate')">{{ $t('tinix.ui.templateSave.save_new') }}</el-dropdown-item>
         <el-dropdown-item v-if="tempEditing" @click="$emit('select', 'exitTempEdit')">{{ $t('tinix.ui.templateSave.exit_edit') }}</el-dropdown-item>
         <el-dropdown-item divided @click="$emit('select', 'export')">{{ $t('tinix.ui.export.menu') }}<!-- [TINIX] --></el-dropdown-item>
       </el-dropdown-menu>
@@ -43,7 +43,7 @@
 import { ref } from 'vue'
 import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import { listRecent, type RecentFile } from '@/utils/tinix/design-file' // [TINIX]
-import { templateSource } from '@/utils/tinix/template-save' // [TINIX]
+import { savingNewTemplate, templateSource } from '@/utils/tinix/template-save' // [TINIX]
 import { storeToRefs } from 'pinia' // [TINIX]
 import { useUserStore } from '@/store' // [TINIX]
 

@@ -1025,6 +1025,7 @@ export default {
     auto_name: 'Mẫu {id}',
     saved_new: 'Đã lưu thành {name}',
     saved_new_body: 'Mẫu mới nằm đầu thư viện. Đổi tên: sửa ô tên ở thanh trên rồi Tệp → Lưu đè mẫu.',
+    collage_receipt: 'Cắt dán · Mã #{id} · Phiên bản {version}.', // [TINIX]
     subject_label: 'Tách nền',
     subject_label_mm: 'Tách nền · viền {mm} mm',
     blank_photos: '{n} ảnh tải lên thành khung ảnh',
