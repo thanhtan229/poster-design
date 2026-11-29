@@ -93,6 +93,7 @@ export type TPageState = {
   tinixGuides?: { x: number[]; y: number[] }
   referenceGuide?: import('@/utils/tinix/reference-guide').CanvasReferenceGuide // [TINIX] Chỉ dùng trong bản nháp của editor.
   materialSession?: import('@/utils/tinix/material-session').MaterialSession // [TINIX] Phiên dựng từ bộ ảnh trong bản nháp.
+  materialArchiveCollage?: true // [TINIX] Set on a page only when a verified material ZIP was applied.
   /** [TINIX] id mẫu đã tự áp dụng vào trang này (để "Đổi mẫu khác") */
   tinixAuto?: number
 }

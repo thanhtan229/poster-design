@@ -39,6 +39,7 @@ const suites = [
   { name: 'Gợi ý tệp nguyên liệu', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'material-folder.ts'], cwd: root }, // [TINIX]
   { name: 'Tìm vùng khung trên sơ đồ', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'material-diagram.ts'], cwd: root }, // [TINIX]
   { name: 'Ghép khung từ layout.json', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'material-layout.ts'], cwd: root }, // [TINIX]
+  { name: 'Lưu ZIP đã nhập thành mẫu cắt dán', args: [path.join(root, 'scripts/tinix-selftest/material-collage-save.cjs')], cwd: root }, // [TINIX]
   { name: 'Bám mép lòng vòm trên sơ đồ', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'material-opening-fit.ts'], cwd: root }, // [TINIX]
   { name: 'Tên scrapbook', args: [path.join(root, 'scripts/tinix-scrapbook-name-test.mjs')], cwd: root },
   { name: 'Dọn tệp ảnh mồ côi', args: [path.join(root, 'scripts/tinix-clean-orphans-test.mjs')], cwd: root },

@@ -14,6 +14,7 @@ export type TemplateSource = { kind: 'collage' | 'normal'; id: number; name: str
 
 /** Mẫu đang mở trên canvas; null khi trang không đến từ mẫu nào (dự án mới, mở tệp). */
 export const templateSource = ref<TemplateSource | null>(null)
+export const savingNewTemplate = ref(false) // [TINIX] Prevent duplicate submissions while creating.
 
 const t = (k: string, p?: any): string => i18n.global.t(k, p) as string
 
@@ -42,6 +43,8 @@ function templateData(kind: 'collage' | 'normal'): { body: any; report: Sanitize
     return { body: layouts[0], report }
   }
   const { layouts, report } = sanitizeLayoutsForTemplate(widgets.dLayouts)
+  // [TINIX] Overwriting a normal template keeps it normal when reopened.
+  for (const layout of layouts) delete layout.global?.materialArchiveCollage
   return { body: layouts, report }
 }
 
@@ -54,6 +57,7 @@ async function postCollage(body: Record<string, any>): Promise<{ id: number; ver
 
 /** Loại mẫu khi lưu mới: theo mẫu đang mở, nếu không có thì theo trang (trang cắt dán có page.collage). */
 function newKind(): 'collage' | 'normal' {
+  if (useCanvasStore().dPage.materialArchiveCollage) return 'collage' // [TINIX] A verified archive takes priority for Save As New.
   if (templateSource.value) return templateSource.value.kind
   return (useCanvasStore().dPage as any).collage ? 'collage' : 'normal'
 }
@@ -63,8 +67,12 @@ function pageSize() {
   return { width: Number(page.width), height: Number(page.height) }
 }
 
-export async function saveAsNewTemplate(): Promise<boolean> {
+export async function saveAsNewTemplate(): Promise<TemplateSource | false> {
+  if (savingNewTemplate.value) return false
+  savingNewTemplate.value = true
   try {
+    const page = useCanvasStore().dPage
+    const previousSource = templateSource.value
     const kind = newKind()
     const { body, report } = templateData(kind)
     let src: TemplateSource
@@ -75,15 +83,18 @@ export async function saveAsNewTemplate(): Promise<boolean> {
       const { id } = await adminApi.saveTemplate({ title: '', type: 0, data: JSON.stringify(body), ...pageSize() })
       src = { kind, id: Number(id), name: t('tinix.ui.templateSave.auto_name', { id }) }
     }
-    templateSource.value = src // các lần "Lưu đè" sau ghi vào mẫu vừa tạo
+    if (useCanvasStore().dPage === page && templateSource.value === previousSource) templateSource.value = src
     // đánh dấu "vừa dùng" để mẫu mới nằm đầu thư viện (danh sách xếp theo lần dùng gần nhất)
     await fetch(`${config.SCREEN_URL}/api/tinix/template-used`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, id: src.id }) }).catch(() => undefined)
     changed()
-    useNotification(t('tinix.ui.templateSave.saved_new', { name: src.name }), [describeReport(report), t('tinix.ui.templateSave.saved_new_body')].filter(Boolean).join(' '))
-    return true
+    const receipt = src.kind === 'collage' ? t('tinix.ui.templateSave.collage_receipt', { id: src.id, version: src.version }) : ''
+    useNotification(t('tinix.ui.templateSave.saved_new', { name: src.name }), [receipt, describeReport(report), t('tinix.ui.templateSave.saved_new_body')].filter(Boolean).join(' '))
+    return src
   } catch (e: any) {
     useNotification(t('tinix.ui.templateSave.failed'), e?.msg || e?.message || '', { type: 'error' })
     return false
+  } finally {
+    savingNewTemplate.value = false
   }
 }
 

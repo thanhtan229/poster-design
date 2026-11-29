@@ -152,6 +152,7 @@ export function addBlankPage(): number {
   const controlStore = useControlStore()
   controlStore.setShowMoveable(false)
   const init = JSON.parse(JSON.stringify(canvasStore.dPage))
+  delete init.materialArchiveCollage // [TINIX] A blank page has no imported ZIP provenance.
   Object.assign(init, { backgroundColor: '#ffffffff', backgroundGradient: '', backgroundImage: '' })
   widgetStore.dLayouts.push({ global: init, layers: [] })
   canvasStore.dCurrentPage = widgetStore.dLayouts.length - 1
