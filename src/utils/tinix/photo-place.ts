@@ -15,9 +15,10 @@ import api from '@/api'
 import i18n from '@/languages'
 import wImageSetting from '@/components/modules/widgets/wImage/wImageSetting'
 import setImageData from '@/common/methods/DesignFeatures/setImage'
-import { useCanvasStore, useControlStore, useForceStore, useWidgetStore } from '@/store'
+import { useCanvasStore, useControlStore, useForceStore, useHistoryStore, useWidgetStore } from '@/store'
+import { flushHistory } from '@/common/hooks/history' // [TINIX]
 import { applyImageSource, staticPathOf } from './photo-source'
-import { fillSubjectFrames, isSubjectFrame } from './subject-fill'
+import { isSubjectFrame, prepareSubjectEdit } from './subject-fill'
 import { photoState, toStripItems, placeValue } from './photo-strip'
 
 const nanoid = customAlphabet('1234567890abcdef', 12)
@@ -210,39 +211,39 @@ function pickRandom(list: Array<{ id: number; title: string }>, key: string, avo
   return pick
 }
 
-/** Áp dụng mẫu `tpl` (đã tải chi tiết) cho trang `pageIndex` với danh sách ảnh. false nếu số khung ảnh không khớp. */
-async function applyTemplateToPage(pageIndex: number, tpl: { id: number; title: string; data: string }, photos: PhotoValue[]): Promise<boolean> {
-  const widgetStore = useWidgetStore()
-  const canvasStore = useCanvasStore()
+// [TINIX] Complete asynchronous SUBJECT work before installing a page, so Undo/Redo see one finished edit.
+async function prepareTemplatePage(tpl: { id: number; title: string; data: string }, photos: PhotoValue[]) {
   const n = photos.length
   let parsed: any
   try {
     parsed = JSON.parse(tpl.data)
   } catch {
-    return false
+    return null
   }
   const rawPage = Array.isArray(parsed) ? parsed[0]?.global : parsed?.page
   const rawLayers = Array.isArray(parsed) ? parsed[0]?.layers : parsed?.widgets
-  if (!rawPage || !Array.isArray(rawLayers) || !(Number(rawPage.width) > 0) || !(Number(rawPage.height) > 0)) return false
+  if (!rawPage || !Array.isArray(rawLayers) || !(Number(rawPage.width) > 0) || !(Number(rawPage.height) > 0)) return null
   const page = JSON.parse(JSON.stringify(rawPage))
   const list = reuuid(rawLayers)
   const pw = Number(page.width)
   const ph = Number(page.height)
 
   const slotIdx: number[] = []
-  const subjectJobs: Array<{ uuid: string; photo: { url: string; hq?: string } }> = []
   list.forEach((w, i) => w.type === 'w-image' && w.slot === true && !w.linkedPhotoId && !w.hidden && slotIdx.push(i))
   if (slotIdx.length === n && n >= 1) {
     // mẫu có khung ảnh: ghép theo hướng ảnh gần nhất, ảnh phủ kín khung (không méo)
     const slotAspects = slotIdx.map((i) => Number(list[i].width) / (Number(list[i].height) || 1))
     const photoAspects = photos.map((p) => p.width / (p.height || 1))
     const pairing = assignPhotosToSlots(slotAspects, photoAspects)
-    slotIdx.forEach((li, k) => {
+    for (const [k, li] of slotIdx.entries()) {
       const p = photos[pairing[k]]
       applyImageSource(list[li], { url: p.url, hq: p.hq })
       list[li].fit = 'cover'
-      if (isSubjectFrame(list[li])) subjectJobs.push({ uuid: list[li].uuid, photo: { url: p.url, hq: p.hq } }) // [TINIX] khung tách nền
-    })
+      if (isSubjectFrame(list[li])) {
+        const edit = await prepareSubjectEdit(list[li], p, Number(page.dpi) || 300)
+        if (edit) Object.assign(list[li], edit)
+      }
+    }
   } else if (n === 1 && slotIdx.length === 0) {
     // mẫu chưa đánh dấu khung = mẫu 1 ảnh: ảnh phủ kín trang, dưới lớp chữ, trên lớp ảnh nền phủ kín trang
     const p = photos[0]
@@ -254,18 +255,21 @@ async function applyTemplateToPage(pageIndex: number, tpl: { id: number; title: 
     while (idx < list.length && isFullPageImage(list[idx], pw, ph)) idx++
     list.splice(idx, 0, w)
   } else {
-    return false
+    return null
   }
+  page.tinixAuto = tpl.id
+  return { global: page, layers: list }
+}
 
+function installTemplatePage(pageIndex: number, layout: NonNullable<Awaited<ReturnType<typeof prepareTemplatePage>>>) {
+  const widgetStore = useWidgetStore()
+  const canvasStore = useCanvasStore()
   switchToPage(pageIndex)
-  page.tinixAuto = tpl.id // đánh dấu trang được tự áp dụng từ mẫu này (cho "Đổi mẫu khác")
-  canvasStore.setDPage(page)
-  widgetStore.setDWidgets(list)
+  canvasStore.setDPage(layout.global)
+  widgetStore.setDWidgets(layout.layers)
   widgetStore.selectWidget({ uuid: '-1' })
   canvasStore.reChangeCanvas()
   setTimeout(() => useForceStore().setZoomScreenChange(), 300)
-  if (subjectJobs.length) void fillSubjectFrames(subjectJobs) // tự tách nền + thêm viền cho các khung tách nền (chạy nền, lần lượt)
-  return true
 }
 
 async function loadTemplate(id: number): Promise<{ id: number; title: string; data: string } | null> {
@@ -345,6 +349,8 @@ export async function changePagePhotos(add: PhotoValue[], removeIds: string[], a
  * false: không có mẫu phù hợp (người gọi sẽ xếp lưới).
  */
 export async function autoApplyTemplate(photos: PhotoValue[]): Promise<boolean> {
+  const widgets = useWidgetStore()
+  const originalLayouts = widgets.dLayouts
   const n = photos.length
   const cate = photoState.autoCate
   const cands = await listCandidates(cate, n)
@@ -352,18 +358,16 @@ export async function autoApplyTemplate(photos: PhotoValue[]): Promise<boolean> 
   if (!pick) return false
   const tpl = await loadTemplate(pick.id)
   if (!tpl) return false
+  const layout = await prepareTemplatePage(tpl, photos)
+  if (widgets.dLayouts !== originalLayouts) return true // Thiết kế đã đổi trong lúc chuẩn bị ảnh.
+  if (!layout) return false
+  flushHistory()
   const pageIndex = addBlankPage()
-  let ok = false
-  try {
-    ok = await applyTemplateToPage(pageIndex, tpl, photos)
-  } catch {
-    // Dữ liệu mẫu lỗi không được để lại trang trống khi chuyển sang xếp lưới.
-  }
-  if (!ok) {
-    useWidgetStore().dLayouts.splice(pageIndex, 1) // không áp dụng được: bỏ trang vừa thêm
-    switchToPage(Math.max(0, pageIndex - 1))
-    return false
-  }
+  installTemplatePage(pageIndex, layout)
+  useHistoryStore().changeHistory({
+    patches: [{ op: 'add', path: [pageIndex], value: JSON.parse(JSON.stringify(widgets.dLayouts[pageIndex])) }],
+    inversePatches: [{ op: 'remove', path: [pageIndex] }],
+  })
   photoState.lastAuto = { pageIndex, templateId: tpl.id, title: pick.title || tpl.title, photos, cate }
   return true
 }
@@ -383,9 +387,17 @@ export async function rerollAutoTemplate(): Promise<boolean> {
   if (!pick || pick.id === last.templateId) return false
   const tpl = await loadTemplate(pick.id)
   if (!tpl) return false
-  const ok = await applyTemplateToPage(last.pageIndex, tpl, last.photos)
-  if (ok) photoState.lastAuto = { ...last, templateId: tpl.id, title: pick.title || tpl.title }
-  return ok
+  const next = await prepareTemplatePage(tpl, last.photos)
+  if (!next || widgetStore.dLayouts[last.pageIndex] !== layout || photoState.lastAuto !== last) return false
+  flushHistory()
+  const previous = JSON.parse(JSON.stringify(layout))
+  installTemplatePage(last.pageIndex, next)
+  useHistoryStore().changeHistory({
+    patches: [{ op: 'replace', path: [last.pageIndex], value: JSON.parse(JSON.stringify(widgetStore.dLayouts[last.pageIndex])) }],
+    inversePatches: [{ op: 'replace', path: [last.pageIndex], value: previous }],
+  })
+  photoState.lastAuto = { ...last, templateId: tpl.id, title: pick.title || tpl.title }
+  return true
 }
 
 /** Điểm vào chung: thêm một lượt ảnh vào trang (kéo thả hoặc menu "Thêm N ảnh vào trang") */

@@ -813,3 +813,6 @@ QA dựng ngược ghép nền PNG bán trong suốt lên trắng như bộ nh�
 <!-- [TINIX] Backup timestamp directories are claimed exclusively. Archive verification matches every eligible file and verifies restored bytes before retention. An empty eligible tree is valid only if the source inventory is empty. -->
 
 [TINIX] Backup Windows có đường dẫn Unicode dùng Python 3.11+ chuẩn để tạo tar PAX UTF-8 và đối chiếu SHA-256 sau khôi phục cách ly. Ca ASCII giữ System32 tar. Xem điều kiện môi trường và lệnh phục hồi offline trong `scripts/TINIX-BACKUP-RECOVERY.md`.
+
+- [TINIX] Khung SUBJECT giữ alpha PNG sẵn có theo byte định dạng và alpha giải mã, cắt vùng alpha=0 ngoài hộp. Ảnh đục vẫn dùng engine tách nền hiện hành. Drag, Thay ảnh và tự áp dụng mẫu đi qua cùng hàm.
+`[TINIX]` SUBJECT thay ảnh được ghi vào hoàn tác sau khi đã xử lý PNG và viền. Tự áp dụng chuẩn bị lớp ảnh trước khi chèn trang, để một lượt Undo bỏ đúng trang mới và Redo lấy lại ảnh đã hoàn thiện.

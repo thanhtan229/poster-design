@@ -35,6 +35,7 @@ const suites = [
   { name: 'Lớp SVG đổi màu của bộ dựng cắt dán', args: [path.join(root, 'scripts/tinix-svg-layer-test.mjs')], cwd: root },
   { name: 'Dựng mẫu từ bản nháp (instantiate)', args: [path.join(root, 'scripts/tinix-instantiate-test.mjs')], cwd: root },
   { name: 'Mặt nạ cắt ảnh (mask)', args: [path.join(root, 'scripts/tinix-mask-test.mjs')], cwd: root },
+  { name: 'Alpha PNG SUBJECT và dự phòng tách nền', args: [path.join(root, 'scripts/tinix-selftest/subject-alpha-browser.cjs')], cwd: root }, // [TINIX]
   { name: 'Nhận lòng khung PNG', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'material-opening.ts'], cwd: root }, // [TINIX]
   { name: 'Gợi ý tệp nguyên liệu', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'material-folder.ts'], cwd: root }, // [TINIX]
   { name: 'Tìm vùng khung trên sơ đồ', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'material-diagram.ts'], cwd: root }, // [TINIX]

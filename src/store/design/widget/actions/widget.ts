@@ -299,9 +299,11 @@ export function setDWidgets(state: TWidgetStore, e: TdWidgetData[]) {
 }
 
 export function setDLayouts(state: TWidgetStore, data: any[]) {
+  const pageStore = useCanvasStore()
+  // [TINIX] Undo can remove the currently displayed last page.
+  pageStore.dCurrentPage = Math.max(0, Math.min(pageStore.dCurrentPage, data.length - 1))
   state.dLayouts = data
   state.dWidgets = state.getWidgets()
-  const pageStore = useCanvasStore()
   pageStore.setDPage(data[pageStore.dCurrentPage].global)
   setTimeout(() => {
     state.dActiveElement = pageStore.dPage
