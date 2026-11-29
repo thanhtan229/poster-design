@@ -91,7 +91,7 @@ import wImageSetting, { TImageSetting } from './wImageSetting'
 import { TGetImageListResult } from '@/api/material'
 import { storeToRefs } from 'pinia'
 import { useCanvasStore, useControlStore, useForceStore, useWidgetStore } from '@/store'
-import { fillSubjectFrame, isSubjectFrame, subjectFrameOf } from '@/utils/tinix/subject-fill' // [TINIX] khung tách nền
+import { fillSubjectFrame, isSubjectFrame } from '@/utils/tinix/subject-fill' // [TINIX] khung tách nền
 import { isFitPhotoFrame, minFrameZoom } from '@/utils/tinix/photo-frame' // [TINIX] giữ lòng khung khi thay ảnh Vừa ảnh
  // [TINIX]
 import { TUpdateWidgetPayload } from '@/store/design/widget/actions/widget'
@@ -305,9 +305,8 @@ async function changeContainer(setting: any) {
 // }
 
 async function selectDone(img: TGetImageListResult) {
-  // [TINIX] khung tách nền: đặt ảnh vào khung gốc rồi tự tách nền + thêm viền (subject-fill.ts)
+  // [TINIX] Commit SUBJECT replacement once the image and optional border are ready.
   if (isSubjectFrame(state.innerElement)) {
-    Object.assign(state.innerElement, subjectFrameOf(state.innerElement), { imgUrl: img.url, fit: 'cover', stickerBorder: undefined, cutInset: undefined, printInset: undefined })
     void fillSubjectFrame(String(state.innerElement.uuid), { url: img.url })
     return
   }

@@ -30,7 +30,19 @@ async function verifyFillFallback() {
       assert.equal(await file.text(), 'cutout')
       return { url: 'subject-output.png' }
     } } } },
-    '@/store': { useCanvasStore: () => ({ dPage: { dpi: 254 } }), useWidgetStore: () => store },
+    '@/store': {
+      useCanvasStore: () => ({ dPage: { dpi: 254 }, dCurrentPage: 0 }),
+      useWidgetStore: () => store,
+      useHistoryStore: () => ({ changeHistory: ({ inversePatches }) => {
+        assert.deepEqual(inversePatches[0].path, [0, 'layers', 0, 'imgUrl'])
+        calls.push('undo')
+      } }),
+    },
+    '@/common/hooks/history': { flushHistory() {} },
+    '@/utils/widgets/diffLayouts': { historyPatches: (before, after) => ({
+      patches: [{ op: 'add', path: ['imgUrl'], value: after.imgUrl }],
+      inversePatches: [{ op: 'remove', path: ['imgUrl'], value: before.imgUrl }],
+    }) },
     './cutout-engine': {
       getCutoutEngine: () => 'birefnet',
       birefnetCutout: async () => { calls.push('BiRefNet'); throw new Error('offline') },
@@ -43,7 +55,8 @@ async function verifyFillFallback() {
       },
     },
     './sticker-apply': { applyStickerBorder: async (layer, mm, dpi) => {
-      assert.equal(layer, subject)
+      assert.notEqual(layer, subject)
+      assert.equal(layer.imgUrl, 'subject-output.png')
       assert.deepEqual([mm, dpi], [1, 254])
       calls.push('border')
     } },
@@ -60,7 +73,7 @@ async function verifyFillFallback() {
     return { ok: true, blob: async () => source }
   })
   assert.equal(await exports.fillSubjectFrame('subject', { url: 'web.jpg', hq: 'original.jpg' }), true)
-  assert.deepEqual(calls, ['BiRefNet', 'warning', 'U2-Net', 'border', 'history'])
+  assert.deepEqual(calls, ['BiRefNet', 'warning', 'U2-Net', 'border', 'history', 'undo'])
   assert.equal(subject.imgUrl, 'subject-output.png')
   assert.deepEqual(subject.subjectFrame, subjectFrame)
   assert.equal(subject.fit, 'fill')

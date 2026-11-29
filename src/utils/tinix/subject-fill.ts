@@ -5,7 +5,9 @@
 import { ElMessage } from 'element-plus'
 import i18n from '@/languages'
 import api from '@/api'
-import { useCanvasStore, useWidgetStore } from '@/store'
+import { useCanvasStore, useHistoryStore, useWidgetStore } from '@/store'
+import { flushHistory } from '@/common/hooks/history' // [TINIX]
+import { historyPatches } from '@/utils/widgets/diffLayouts'
 import { birefnetCutout, getCutoutEngine } from './cutout-engine'
 import { cutoutImage } from '@/components/business/image-cutout/ImageCutout/helper/useCutout'
 import { applyStickerBorder } from './sticker-apply'
@@ -60,17 +62,10 @@ function placeInFrame(frame: FrameBox, natW: number, natH: number, pad: number, 
   return { left: cx - width / 2, top: cy - height / 2, width, height }
 }
 
-/**
- * Đổ ảnh `photo` vào khung tách nền `uuid`. Trả về false nếu lớp không phải khung tách nền / đang xử lý / lỗi.
- * Trong lúc chờ, lớp vẫn hiện ảnh vừa thả (nếu nơi gọi đã gán); lỗi thì giữ nguyên ảnh đó và báo.
- */
-export async function fillSubjectFrame(uuid: string, photo: { url: string; hq?: string }): Promise<boolean> {
-  const store = useWidgetStore()
-  const find = () => (store.dWidgets as any[]).find((w) => w.uuid === uuid)
-  const first = find()
-  if (!isSubjectFrame(first) || busy.has(uuid) || !photo || !photo.url) return false
-  busy.add(uuid)
-  const frame = subjectFrameOf(first)
+// [TINIX] Prepare the finished SUBJECT edit before committing it to an existing or new page.
+export async function prepareSubjectEdit(w: any, photo: { url: string; hq?: string }, dpi: number) {
+  const frame = subjectFrameOf(w)
+  const mm = Number(w.templateBorderMm) > 0 ? Number(w.templateBorderMm) : 0
   const note = ElMessage({ type: 'info', message: t('tinix.ui.subjectFill.working'), duration: 0 })
   try {
     // [TINIX] Preserve transparent PNG alpha before applying the existing fit and sticker border.
@@ -81,36 +76,51 @@ export async function fillSubjectFrame(uuid: string, photo: { url: string; hq?: 
     const uploaded: any = await api.material.upload({ file: new File([trimmed.blob], 'subject.png', { type: 'image/png' }) }, () => undefined)
     const url = uploaded && uploaded.url
     if (!url) throw new Error(t('tinix.ui.subjectFill.upload_failed'))
-    const w = find()
-    if (!w) return false // lớp bị xóa trong lúc chờ
-    const mm = Number(w.templateBorderMm) > 0 ? Number(w.templateBorderMm) : 0
-    const dpi = Number(useCanvasStore().dPage.dpi) || 300
     const pad = mm > 0 ? (mm * dpi) / 25.4 + 4 : 0 // viền + đệm trong suốt của ảnh có viền
-    Object.assign(w, placeInFrame(frame, trimmed.w, trimmed.h, pad, w.rotate), { imgUrl: url, fit: 'fill', cropX: 50, cropY: 50, zoom: 1, subjectFrame: frame })
-    // gán undefined (không delete): lớp đang chọn có thể là bản sao, khóa bị xóa không lan về kho dữ liệu
-    w.origin = undefined
-    w.stickerBorder = undefined
-    w.cutInset = undefined
-    w.printInset = undefined
-    w.cutoutEdit = undefined
-    w.cutoutBorderUrl = undefined
-    if (mm > 0) await applyStickerBorder(w, mm, dpi)
-    const active: any = store.dActiveElement
-    if (active && active.uuid === uuid && active !== w) Object.assign(active, w)
-    store.updateDWidgets()
-    note.close()
+    const edit = {
+      ...placeInFrame(frame, trimmed.w, trimmed.h, pad, w.rotate),
+      rotate: w.rotate, imgUrl: url, fit: 'fill', cropX: 50, cropY: 50, zoom: 1, subjectFrame: frame,
+      origin: undefined, stickerBorder: undefined, cutInset: undefined, printInset: undefined,
+      cutoutEdit: undefined, cutoutBorderUrl: undefined,
+    }
+    if (mm > 0) await applyStickerBorder(edit, mm, dpi)
     ElMessage.success(mm > 0 ? t('tinix.ui.subjectFill.done_mm', { mm }) : t('tinix.ui.subjectFill.done'))
-    return true
+    return edit
   } catch (e: any) {
-    note.close()
     ElMessage.error(t('tinix.ui.subjectFill.failed', { msg: e?.message || String(e) }))
-    return false
+    return null
   } finally {
-    busy.delete(uuid)
+    note.close()
   }
 }
 
-/** Đổ ảnh vào mọi khung tách nền trong danh sách uuid (dùng sau khi áp dụng mẫu với nhiều ảnh), lần lượt từng khung. */
-export async function fillSubjectFrames(items: Array<{ uuid: string; photo: { url: string; hq?: string } }>): Promise<void> {
-  for (const it of items) await fillSubjectFrame(it.uuid, it.photo)
+/** Thay SUBJECT hiện tại trong một lần hoàn tác, kể cả khi xử lý ảnh lâu. */
+export async function fillSubjectFrame(uuid: string, photo: { url: string; hq?: string }): Promise<boolean> {
+  const store = useWidgetStore()
+  const find = () => (store.dWidgets as any[]).find(w => w.uuid === uuid)
+  const first = find()
+  if (!isSubjectFrame(first) || busy.has(uuid) || !photo?.url) return false
+  busy.add(uuid)
+  try {
+    const canvas = useCanvasStore()
+    const edit = await prepareSubjectEdit(first, photo, Number(canvas.dPage.dpi) || 300)
+    const w = find()
+    if (!edit || w !== first) return false
+    flushHistory()
+    const path = [canvas.dCurrentPage, 'layers', store.dWidgets.indexOf(w)]
+    const before = JSON.parse(JSON.stringify(w))
+    Object.assign(w, edit)
+    const active: any = store.dActiveElement
+    if (active && active.uuid === uuid && active !== w) Object.assign(active, w)
+    store.updateDWidgets()
+    const after = JSON.parse(JSON.stringify(w))
+    const { patches, inversePatches } = historyPatches(before, after)
+    if (patches.length) {
+      const onPage = (patch: any) => ({ ...patch, path: [...path, ...patch.path] })
+      useHistoryStore().changeHistory({ patches: patches.map(onPage), inversePatches: inversePatches.map(onPage) })
+    }
+    return true
+  } finally {
+    busy.delete(uuid)
+  }
 }
