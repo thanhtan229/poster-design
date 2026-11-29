@@ -9,6 +9,7 @@ import { useCanvasStore, useWidgetStore } from '@/store'
 import { birefnetCutout, getCutoutEngine } from './cutout-engine'
 import { cutoutImage } from '@/components/business/image-cutout/ImageCutout/helper/useCutout'
 import { applyStickerBorder } from './sticker-apply'
+import { prepareSubjectImage } from './subject-alpha'
 
 export type FrameBox = { left: number; top: number; width: number; height: number }
 
@@ -27,10 +28,8 @@ export function subjectFrameOf(w: any): FrameBox {
 
 const busy = new Set<string>()
 
-async function cutout(url: string): Promise<Blob> {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(t('tinix.ui.subjectFill.load_failed'))
-  const file = new File([await res.blob()], 'subject.jpg', { type: 'image/jpeg' })
+// [TINIX] Only opaque source images reach the selected segmentation engine.
+async function segmentSubject(file: File): Promise<Blob> {
   if (getCutoutEngine() === 'birefnet') {
     try {
       return await birefnetCutout(file)
@@ -41,49 +40,6 @@ async function cutout(url: string): Promise<Blob> {
   const blob = await cutoutImage(file, () => undefined)
   if (!blob) throw new Error(t('tinix.ui.subjectFill.cut_failed'))
   return blob
-}
-
-/** Cắt sát vùng có người (alpha > 8). */
-async function trimAlpha(blob: Blob): Promise<{ blob: Blob; w: number; h: number }> {
-  const bmp = await createImageBitmap(blob)
-  const W = bmp.width
-  const H = bmp.height
-  const canvas = document.createElement('canvas')
-  canvas.width = W
-  canvas.height = H
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('canvas')
-  ctx.drawImage(bmp, 0, 0)
-  bmp.close()
-  const data = ctx.getImageData(0, 0, W, H).data
-  let x0 = W
-  let y0 = H
-  let x1 = -1
-  let y1 = -1
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      if (data[(y * W + x) * 4 + 3] > 8) {
-        if (x < x0) x0 = x
-        if (x > x1) x1 = x
-        if (y < y0) y0 = y
-        if (y > y1) y1 = y
-      }
-    }
-  }
-  if (x1 < 0) throw new Error(t('tinix.ui.subjectFill.empty'))
-  const w = x1 - x0 + 1
-  const h = y1 - y0 + 1
-  const out = document.createElement('canvas')
-  out.width = w
-  out.height = h
-  const octx = out.getContext('2d')
-  if (!octx) throw new Error('canvas')
-  octx.drawImage(canvas, x0, y0, w, h, 0, 0, w, h)
-  const png = await new Promise<Blob | null>((resolve) => {
-    out.toBlob(resolve, 'image/png')
-  })
-  if (!png) throw new Error(t('tinix.ui.subjectFill.cut_failed'))
-  return { blob: png, w, h }
 }
 
 const radians = (deg: any) => ((parseFloat(String(deg || 0)) || 0) * Math.PI) / 180
@@ -117,7 +73,11 @@ export async function fillSubjectFrame(uuid: string, photo: { url: string; hq?: 
   const frame = subjectFrameOf(first)
   const note = ElMessage({ type: 'info', message: t('tinix.ui.subjectFill.working'), duration: 0 })
   try {
-    const trimmed = await trimAlpha(await cutout(photo.hq || photo.url))
+    // [TINIX] Preserve transparent PNG alpha before applying the existing fit and sticker border.
+    const response = await fetch(photo.hq || photo.url)
+    if (!response.ok) throw new Error(t('tinix.ui.subjectFill.load_failed'))
+    const trimmed = await prepareSubjectImage(await response.blob(), segmentSubject)
+    if (!trimmed) throw new Error(t('tinix.ui.subjectFill.empty'))
     const uploaded: any = await api.material.upload({ file: new File([trimmed.blob], 'subject.png', { type: 'image/png' }) }, () => undefined)
     const url = uploaded && uploaded.url
     if (!url) throw new Error(t('tinix.ui.subjectFill.upload_failed'))
