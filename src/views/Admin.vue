@@ -523,6 +523,7 @@ import { useI18n } from 'vue-i18n'
 import {
   ElMessage,
   ElMessageBox,
+  ElNotification, // [TINIX] gợi ý đồng bộ font sau khi thêm
   ElTable,
   ElTableColumn,
   ElTag,
@@ -1043,6 +1044,8 @@ async function submitFont() {
     // 成功响应会被请求封装解包：新增返回 { id }，编辑无 result 时返回 { code: 200 }。
     if ((fontDialog.form.id && res?.code === 200) || (!fontDialog.form.id && Number(res?.id) > 0)) {
       ElMessage.success(fontDialog.form.id ? t('admin.msg.changed') : t('admin.msg.added'))
+      // [TINIX] Chỉ nhắc khi thêm mới thành công; người dùng tự chạy lệnh trên Windows.
+      if (!fontDialog.form.id) ElNotification({ title: t('tinix.ui.adminExtra.syncFontTitle'), message: t('tinix.ui.adminExtra.syncFontHint'), duration: 0 })
       fontDialog.visible = false
       // 清掉旧 localStorage 缓存（虽然当前 font store 已不再用 localStorage，但保留兜底清理）
       localStorage.removeItem('FONTS_VERSION')

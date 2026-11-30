@@ -161,6 +161,9 @@ export default {
     savedBody: 'Mẫu #{id} đã hiện ở thẻ "Mẫu thiết kế" (bên trái).',
   },
   adminExtra: {
+    // [TINIX] Gợi ý lệnh đồng bộ sau khi thêm font.
+    syncFontTitle: 'Dùng font trong Windows',
+    syncFontHint: 'Để dùng font cục bộ trong các ứng dụng Windows, mở terminal tại thư mục TinixPoster và chạy: npm run tinix:sync-windows-fonts. Font từ URL bên ngoài cần có tệp trong thư mục font trước khi đồng bộ.',
     tag: 'Tag',
     taoAnhXemTruoc: 'Tạo ảnh xem trước còn thiếu',
     dangTaoAnh: 'Đang tạo ảnh xem trước…',

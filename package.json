@@ -37,7 +37,8 @@
     "tinix:font-real-quality": "node scripts/tinix-font-real-quality.cjs",
     "tinix:font-quality-expanded": "node scripts/tinix-font-quality-expanded.cjs",
     "tinix:font-quality-fixtures": "node scripts/tinix-font-quality-fixtures.cjs",
-    "tinix:font-quality": "node scripts/tinix-font-quality.cjs"
+    "tinix:font-quality": "node scripts/tinix-font-quality.cjs",
+    "tinix:sync-windows-fonts": "python scripts/tinix-sync-windows-fonts.py"
   },
   "dependencies": {
     "@bunnio/rembg-web": "^1.0.2",

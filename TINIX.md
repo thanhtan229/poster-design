@@ -816,3 +816,8 @@ QA dựng ngược ghép nền PNG bán trong suốt lên trắng như bộ nh�
 
 - [TINIX] Khung SUBJECT giữ alpha PNG sẵn có theo byte định dạng và alpha giải mã, cắt vùng alpha=0 ngoài hộp. Ảnh đục vẫn dùng engine tách nền hiện hành. Drag, Thay ảnh và tự áp dụng mẫu đi qua cùng hàm.
 `[TINIX]` SUBJECT thay ảnh được ghi vào hoàn tác sau khi đã xử lý PNG và viền. Tự áp dụng chuẩn bị lớp ảnh trước khi chèn trang, để một lượt Undo bỏ đúng trang mới và Redo lấy lại ảnh đã hoàn thiện.
+## Đồng bộ font TinixPoster sang Windows
+
+`npm run tinix:sync-windows-fonts -- --dry-run` xem trước; `npm run tinix:sync-windows-fonts` cài các font chưa đăng ký cùng tên vào tài khoản Windows hiện tại. Lệnh quét `service/static/fonts` (TTF, OTF, WOFF, WOFF2, kể cả thư mục con), chuyển WOFF/WOFF2 sang TTF/OTF, không ghi đè font đã có hoặc xóa font. Cần Python cùng `fontTools` và `brotli`; font trùng tên được bỏ qua, kể cả khi nội dung khác. Nếu ứng dụng chưa thấy font mới, đóng và mở lại ứng dụng. `TINIX_FONT_DIR` cho phép chọn thư mục nguồn khác khi kiểm thử. Lệnh `tinix:winfonts` hiện có đi theo chiều ngược lại, từ Windows vào TinixPoster.
+
+Sau khi thêm font thành công trong Quản lý font, thông báo gợi ý lệnh đồng bộ Windows và lưu ý font từ URL ngoài cần có tệp cục bộ; chỉnh font không hiện thông báo. Đồng bộ hỗ trợ cả WOFF tải lên từ giao diện, chuyển thành TTF/OTF trước khi cài.
