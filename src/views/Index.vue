@@ -21,6 +21,7 @@
         <div class="top-left">
           <div class="name" @click="jump2home">{{ state.APP_NAME }}</div>
           <CanvasSizeToolbar />
+          <MaterialV2ImportButton v-if="materialV2Enabled" />
           <div class="operation">
             <div :class="['operation-item', { disable: !undoable }]" @click="undoable ? handleHistory('undo') : ''"><i class="iconfont icon-undo" /></div>
             <div :class="['operation-item', { disable: !redoable }]" @click="redoable ? handleHistory('redo') : ''"><i class="iconfont icon-redo" /></div>
@@ -108,12 +109,14 @@ import { ElMessage, type ButtonInstance } from 'element-plus'
 import Tour from './components/Tour.vue'
 import createDesign from '@/components/business/create-design'
 import CanvasSizeToolbar from '@/components/business/create-design/CanvasSizeToolbar.vue'
+import MaterialV2ImportButton from '@/components/business/material-v2/MaterialV2ImportButton.vue'
 import AiAssistant from '@/components/business/ai-assistant'
 import multipleBoards from '@/components/modules/layout/multipleBoards'
 import PhotoStrip from '@/components/business/photo-strip/PhotoStrip.vue' // [TINIX]
 import useHistory from '@/common/hooks/history'
 import { designTitle, isDirty, markSaved, openRecent, pickAndOpen, startAutosave, offerDraftRestore } from '@/utils/tinix/design-file' // [TINIX]
 useHistory()
+const materialV2Enabled = import.meta.env.VITE_ENABLE_MATERIAL_V2 === 'true'
 
 function jump2admin() {
   window.location.href = './admin'
