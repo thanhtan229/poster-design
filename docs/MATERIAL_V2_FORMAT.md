@@ -1,22 +1,33 @@
-# Tinix Material v2 · FAMILY-MEMORIES-001 scratch contract
+# Tinix Material v2 · Generic foundation candidate
 
-The scratch editor has a dedicated importer for this file-based profile. The ZIP contains a root `manifest.json` with `"format": "tinix-material"` and `"version": 2`. Every other member is a flat, explicitly referenced PNG. The importer checks checksums before it passes assets to the editor.
+The dedicated importer accepts a ZIP with a root `manifest.json` declaring `"format": "tinix-material"` and `"version": 2`. Every other member is a flat, explicitly referenced PNG. The importer checks checksums before it passes assets to the editor. The locked Family Memories v2 manifest remains valid without modification.
 
 | Manifest field | Contract |
 | --- | --- |
-| `page` | The Windows QA profile accepts 1800 × 1800 px and integer DPI. Other page sizes are unsupported. The decoder's safety ceiling is 2048 px per page side. |
+| `page` | Integer width and height from 1 to 2048 px independently and integer DPI from 36 to 1200. No aspect-ratio or frame-count preset is required. |
 | `sourceSha256` | Optional provenance binding to the locked comparison image. The separate source replay supplies the render comparison. |
 | `layers[]` | Unique semantic layer ID and integer z-order. Records carry `role`, destination `box`, and `asset` with the exact PNG member name and SHA-256. The importer sorts in increasing z. |
 | `box` | Top-left x/y and width/height in native page pixels. The PNG is already positioned and rotated by the locked source renderer, with transparent edges retained. Dimensions must match the box. |
-| `frame` | F01–F04. The rim has its own asset. The nested `photo` contains a prepared preview PNG, native box and same-size aperture mask PNG for independent replacement. |
-| `subject` | Exactly one SUBJECT with a prepared foreground PNG and a separate `replacementBox` for the editor replacement operation. `SUBJECT-neutral-contact` is an independent material immediately available below it in z-order. |
-| `typography` | Only D01 and D02. Each has `ink.id`, a SHA-bound `ink.source` preserving native ink, and a SHA-bound prepared transparent placement in `asset`. `ink.target` uses the original center coordinates, pre-rotation width/height and clockwise angle. The editor uses one `w-group` per ID with its PNG as the child. Moving a group moves the entire ink silhouette, including accents. Text editing remains upstream. |
-| `lockedInputs[]` | Optional archive records carrying original source byte identity. Each has its own ID, flat PNG member name and SHA-256. The source-type PNGs can remain RGB or RGBA. Frame and subject records also permit one optional `original` reference each. |
+| `frame` | The rim has its own asset. The nested `photo` contains a prepared preview PNG, native box, same-size alpha mask, and optional original PNG reference. The editor photo slot is independent of the rim. |
+| `subject` | Optional single slot with a prepared foreground PNG and rectangular `replacementBox`. Optional `borderMm` is in 0–15 mm and defaults to 0 for existing packages. Any separate contact shadow is an ordinary material. |
+| `typography` | A unique `ink.id`, SHA-bound original `ink.source` and prepared RGBA placement. `ink.target` stores the authored center (which can be fractional), pre-rotation dimensions and clockwise angle. Each group maps to the existing `w-group` with one RGBA child, preserving all glyph islands. Authored text and independent font runs remain editable upstream. |
+| `printRole` | Optional `base` or `raised`. The exporter preserves source studio cut-piece semantics as metadata. Physical printing is outside this candidate's verification. |
+| `original`, `lockedInputs[]` | Optional exact source PNGs with SHA-256. Original photos can be RGB. The editor embeds only display and mask PNGs. The Studio source remains the place to edit original layers and re-export. |
 
-The profile accepts one full-page background, four frames, one subject, two typography groups, and independently addressable material layers. Renderable PNGs use non-interlaced RGBA8. A material or hollow frame must have one significant alpha region, using the Candidate importer threshold of alpha ≥4 and a minimum component area of 16 pixels with 8-neighbor connectivity. The typed D01/D02 ink assets accept disjoint components. The importer checks the prepared ink bounds against the declared rotated target. Source replay verifies the exact ink derivation independently.
+The profile requires one full-page background at the lowest z and accepts any combination of frames, materials, and typography that fits the resource budget. At most one subject is supported. IDs, group IDs, generated widget IDs and z-order values must be unambiguous. Renderable PNGs use non-interlaced RGBA8. A material or frame must have one significant alpha region, using alpha ≥4 and a minimum component area of 16 pixels with 8-neighbor connectivity. Typography may have one or several alpha regions. The importer checks prepared ink bounds against the declared rotated target. Source replay separately verifies the render.
 
-The ZIP reader reuses Candidate decompression and CRC verification with the scratch profile's budgets. It rejects version mismatches, malformed layer and asset records, unresolved or extra members, incompatible role fields, duplicate orders, ID collisions, out-of-page bounds, SHA-256 mismatches, and invalid PNGs. Import processes assets sequentially and caps ZIP size, member size, metadata size and decoded pixel dimensions. The v1 importer continues to use its original four PNGs and `layout.json` contract. `tinix-design/2` remains the editor's local Save/Reopen format.
+Budget limits remain 96 MiB for archive and expanded payload, 96 members, 24 MiB per PNG, 64 KiB each for ZIP directory and manifest, 4,194,304 pixels per image, and 50,331,648 pixels across PNGs. These are safety limits, not a minimum set of layers. The importer rejects malformed version, paths, geometry, CRC and SHA before opening the editor. The v1 importer continues to use its original four PNGs and `layout.json`. `tinix-design/2` remains the local Save/Reopen format.
 
-The dedicated **Nhập vật liệu v2** button is available when the build opts in with `VITE_ENABLE_MATERIAL_V2=true`. Standard v1 imports still go through **Nhập bộ vật liệu**. The locked family fixture stays outside the source checkout. A9 supports its existing v1 locking and export flow. The v2 QA build has no A9 integration.
+The dedicated **Nhập vật liệu v2** button is available when the build opts in with `VITE_ENABLE_MATERIAL_V2=true`. Standard v1 imports retain their existing entry point. A9 retains its current v1 flow in this candidate.
 
 The v2-only module directory contains the bounded ZIP reader, PNG scanline reader, and their CRC and deflate helpers from Candidate 03. The v1 importer continues to use its existing ZIP reader and atlas limits.
+
+## Export from Studio
+
+```text
+python scripts/export-material-v2.py path/to/composition.json --studio-scripts path/to/studio/scripts --out new-review-dir --reference path/to/locked-preview.png --typography-adapter path/to/typography-adapter.json
+```
+
+The exporter uses independent Studio assets, its source projection and aperture code, and never reads a flattened preview to build layers. Optional references are comparison-only. `--typography-adapter` binds canonical geometry and asset SHA. `--typography-provenance` reads explicit decoration codes from an earlier source record while keeping the authoritative canonical raster, and `--typography-code` tags an explicitly reviewed decoration. Output includes the material ZIP, separate source preview, manifest, validator receipt and source binding. The reference and source render must be pixel-identical when a reference is supplied. The validator verifies ZIP CRC, member hashes, resource bounds, and a replay from individual members.
+
+Placement is baked once per individual RGBA, with a separate alpha mask and photo slot. Future replacement crops into the frozen mask and can fit within the native prepared box. The source geometry stays in the source binding. Authored raster cut pieces and text are movable/editable as their original semantic objects, while glyph and material internals remain upstream. A rotated SUBJECT replacement anchor is an explicit exporter limitation. See the A9 handoff proposal for same-byte delivery and migration gates.

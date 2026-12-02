@@ -10,10 +10,12 @@ export type MaterialV2Layer = {
   z: number
   box: MaterialV2Box
   asset: MaterialV2Asset
-  photo?: { box: MaterialV2Box; asset: MaterialV2Asset; mask: MaterialV2Asset }
-  ink?: { id: 'D01' | 'D02'; source: MaterialV2Asset; target: MaterialV2Box & { angle: number } }
+  photo?: { box: MaterialV2Box; asset: MaterialV2Asset; mask: MaterialV2Asset; original?: MaterialV2Asset }
+  ink?: { id: string; source: MaterialV2Asset; target: MaterialV2Box & { angle: number } }
   original?: MaterialV2Asset
   replacementBox?: MaterialV2Box
+  borderMm?: number
+  printRole?: 'base' | 'raised'
 }
 export type MaterialV2Manifest = {
   format: 'tinix-material'
@@ -32,7 +34,7 @@ const imagePixels = 4 * MiB
 const packagePixels = 48 * MiB
 const safeAssetName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,78}\.png$/
 const safeId = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,94}$/
-const frames = ['F01', 'F02', 'F03', 'F04']
+const layerId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/
 const roles: MaterialV2Layer['role'][] = ['background', 'material', 'frame', 'subject', 'typography']
 
 function fail(message: string): never {
@@ -78,8 +80,11 @@ function fitsInside(inner: MaterialV2Box, outer: MaterialV2Box) {
 
 function inkTarget(value: unknown, page: MaterialV2Page, placed: MaterialV2Box, name: string) {
   const fields = object(value, name, ['x', 'y', 'width', 'height', 'angle'])
+  const { x, y } = fields
+  if (typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > page.width ||
+      typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y > page.height) fail('Invalid ' + name + ' center')
   const target = {
-    x: integer(fields.x, 0, page.width, name + ' x'), y: integer(fields.y, 0, page.height, name + ' y'),
+    x, y,
     width: integer(fields.width, 1, page.width, name + ' width'),
     height: integer(fields.height, 1, page.height, name + ' height'), angle: fields.angle,
   }
@@ -102,11 +107,8 @@ function readManifest(raw: unknown) {
   if (envelope?.format !== 'tinix-material' || envelope.version !== 2) fail('Expected tinix-material version 2')
   const fields = object(raw, 'manifest', ['format', 'version', 'page', 'layers'], ['sourceSha256', 'lockedInputs'])
   const pageFields = object(fields.page, 'page', ['width', 'height', 'dpi'])
-  if (pageFields.width !== 1800 || pageFields.height !== 1800) {
-    fail('Unsupported page profile: Windows QA requires 1800 × 1800 px (decoder ceiling 2048 px)')
-  }
-  const page = { width: integer(pageFields.width, 1, 2048, 'page width'),
-    height: integer(pageFields.height, 1, 2048, 'page height'), dpi: integer(pageFields.dpi, 72, 1200, 'page dpi') }
+  const page = { width: integer(pageFields.width, 1, 2048, 'page width (maximum 2048 px)'),
+    height: integer(pageFields.height, 1, 2048, 'page height (maximum 2048 px)'), dpi: integer(pageFields.dpi, 36, 1200, 'page dpi') }
   const refs = new Map<string, AssetCheck>()
   function ref(value: unknown, name: string, kind: AssetKind, size?: MaterialV2Box): MaterialV2Asset {
     const data = object(value, name, ['path', 'sha256'])
@@ -116,48 +118,59 @@ function readManifest(raw: unknown) {
     refs.set(path, { path, sha256, kind, size })
     return { path, sha256 }
   }
-  if (!Array.isArray(fields.layers) || fields.layers.length < 9 || fields.layers.length > 56) fail('Invalid layer count')
+  if (!Array.isArray(fields.layers) || !fields.layers.length) fail('At least one background layer is required')
   const orders = new Set<number>()
   const ids = new Set<string>()
   const inkIds = new Set<string>()
   const layers = fields.layers.map((rawLayer): MaterialV2Layer => {
-    const data = object(rawLayer, 'layer', ['id', 'role', 'z', 'box', 'asset'], ['photo', 'ink', 'original', 'replacementBox'])
-    const id = matching(data.id, /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/, 'layer ID')
-    const z = integer(data.z, -10_000, 10_000, id + ' z-order')
+    const data = object(rawLayer, 'layer', ['id', 'role', 'z', 'box', 'asset'],
+      ['photo', 'ink', 'original', 'replacementBox', 'borderMm', 'printRole'])
+    const id = matching(data.id, layerId, 'layer ID')
+    const z = integer(data.z, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, id + ' z-order')
     if (ids.has(id) || orders.has(z)) fail('Duplicate layer ID or z-order: ' + id)
     ids.add(id)
     orders.add(z)
     const role = data.role as MaterialV2Layer['role']
     if (!roles.includes(role)) fail('Unsupported role for ' + id)
-    if ((role === 'frame') !== frames.includes(id) ||
-        (role === 'subject') !== (id === 'SUBJECT') || (role === 'background') !== (id === 'background') ||
-        (role === 'typography') !== /^D0[12](?:-|$)/.test(id)) fail('Invalid role/ID combination: ' + id)
     if (Object.hasOwn(data, 'photo') !== (role === 'frame') || Object.hasOwn(data, 'ink') !== (role === 'typography') ||
         Object.hasOwn(data, 'replacementBox') !== (role === 'subject') ||
-        (Object.hasOwn(data, 'original') && role !== 'frame' && role !== 'subject')) fail('Invalid role fields: ' + id)
+        (Object.hasOwn(data, 'borderMm') && role !== 'subject') ||
+        (Object.hasOwn(data, 'original') && role === 'background')) fail('Invalid role fields: ' + id)
     const placed = box(data.box, page, id + ' box')
     const assetKind = role === 'typography' ? 'ink' : role === 'background' || role === 'subject' ? 'rgba' : 'ordinary'
     const layer: MaterialV2Layer = { id, role, z, box: placed, asset: ref(data.asset, id + ' asset', assetKind, placed) }
+    if (Object.hasOwn(data, 'printRole')) {
+      if (data.printRole !== 'base' && data.printRole !== 'raised') fail('Invalid print role: ' + id)
+      layer.printRole = data.printRole
+    }
     if (role === 'background' && (placed.x !== 0 || placed.y !== 0 || placed.width !== page.width || placed.height !== page.height)) {
       fail('Background must fill the page')
     }
     if (role === 'frame') {
-      const photo = object(data.photo, id + ' photo', ['box', 'asset', 'mask'])
+      const photo = object(data.photo, id + ' photo', ['box', 'asset', 'mask'], ['original'])
       const photoBox = box(photo.box, page, id + ' photo box')
       if (!fitsInside(photoBox, placed)) fail('Photo box extends outside its frame: ' + id)
       layer.photo = { box: photoBox, asset: ref(photo.asset, id + ' photo asset', 'rgba', photoBox),
         mask: ref(photo.mask, id + ' aperture mask', 'mask', photoBox) }
+      if (Object.hasOwn(photo, 'original')) layer.photo.original = ref(photo.original, id + ' original photo', 'source')
     }
     if (role === 'typography') {
       const ink = object(data.ink, id + ' ink', ['id', 'source', 'target'])
-      if ((ink.id !== 'D01' && ink.id !== 'D02') || inkIds.has(ink.id) || id.slice(0, 3) !== ink.id) {
-        fail('Unexpected or duplicate typography group: ' + id)
-      }
-      inkIds.add(ink.id)
-      layer.ink = { id: ink.id, source: ref(ink.source, id + ' locked ink source', 'ink'),
+      const groupId = matching(ink.id, layerId, id + ' typography group ID')
+      if (inkIds.has(groupId)) fail('Duplicate typography group: ' + groupId)
+      inkIds.add(groupId)
+      layer.ink = { id: groupId, source: ref(ink.source, id + ' locked ink source', 'ink'),
         target: inkTarget(ink.target, page, placed, id + ' target') }
     }
-    if (role === 'subject') layer.replacementBox = box(data.replacementBox, page, id + ' replacement box')
+    if (role === 'subject') {
+      layer.replacementBox = box(data.replacementBox, page, id + ' replacement box')
+      if (Object.hasOwn(data, 'borderMm')) {
+        if (typeof data.borderMm !== 'number' || !Number.isFinite(data.borderMm) || data.borderMm < 0 || data.borderMm > 15) {
+          fail('Invalid subject borderMm')
+        }
+        layer.borderMm = data.borderMm
+      }
+    }
     if (Object.hasOwn(data, 'original')) layer.original = ref(data.original, id + ' original', 'source')
     return layer
   })
@@ -165,16 +178,14 @@ function readManifest(raw: unknown) {
   const widgetIds = ordered.flatMap(layer => layer.ink ? [layer.ink.id, layer.ink.id + '-ink'] :
     layer.photo ? [layer.id, layer.id + '-photo', layer.id + '-rim'] : [layer.id])
   if (new Set(widgetIds).size !== widgetIds.length) fail('Layer IDs would collide in the editor')
-  const subject = ordered.find(layer => layer.role === 'subject')
-  const neutral = ordered.find(layer => layer.id === 'SUBJECT-neutral-contact')
-  if (ordered[0].role !== 'background' || frames.some(id => !ids.has(id)) || inkIds.size !== 2 ||
-      !subject || !neutral || neutral.role !== 'material' || neutral.z >= subject.z || ids.has('SUBJECT-shadow')) {
-    fail('Missing layer roles, or invalid background/neutral contact order')
+  if (ordered[0].role !== 'background' || ordered.slice(1).some(layer => layer.role === 'background') ||
+      ordered.filter(layer => layer.role === 'subject').length > 1) {
+    fail('Expected one lowest-z background and at most one subject')
   }
   const manifest: MaterialV2Manifest = { format: 'tinix-material', version: 2, page, layers: ordered }
   if (Object.hasOwn(fields, 'sourceSha256')) manifest.sourceSha256 = digest(fields.sourceSha256, 'source')
   if (Object.hasOwn(fields, 'lockedInputs')) {
-    if (!Array.isArray(fields.lockedInputs) || fields.lockedInputs.length < 1 || fields.lockedInputs.length > 16) {
+    if (!Array.isArray(fields.lockedInputs)) {
       fail('Invalid locked source count')
     }
     const sourceIds = new Set<string>()
@@ -265,13 +276,12 @@ export async function readMaterialV2(file: File): Promise<{ manifest: MaterialV2
           if (!alpha) return
           for (let x = 0; x < size.width; x++) alpha[y * size.width + x] = data[x * 4 + 3]
         })
-        if (alpha && check.kind === 'mask' && (!alpha.some(value => value === 0) || !alpha.some(value => value === 255))) {
+        if (alpha && check.kind === 'mask' && (!alpha.some(value => value === 0) || !alpha.some(Boolean))) {
           throw new Error('Invalid aperture mask')
         }
-        if (alpha && (check.kind === 'ink' || check.kind === 'ordinary')) {
-          const parts = significantComponents(alpha, size.width, size.height)
-          if (check.kind === 'ordinary' && parts !== 1) throw new Error('Ordinary material requires one connected alpha region')
-          if (check.kind === 'ink' && parts < 2) throw new Error('Typography requires distinct alpha regions')
+        if (alpha && check.kind === 'ink' && !alpha.some(Boolean)) throw new Error('Typography is empty')
+        if (alpha && check.kind === 'ordinary' && significantComponents(alpha, size.width, size.height) !== 1) {
+          throw new Error('Ordinary material requires one connected alpha region')
         }
       }
       assets.set(path, blob)
