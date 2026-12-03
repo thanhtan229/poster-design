@@ -70,16 +70,17 @@ def check_toolchain(path):
     toolchain = read(path)
     require(toolchain["schema"] == "stb-a9-v2-toolchain/1", "Wrong toolchain schema")
     require(re.fullmatch(r"[0-9a-f]{40}", toolchain["importer_commit"]), "Missing importer commit")
-    assert_sha(EXPORTER, toolchain["exporter_sha256"])
     assert_sha(Path(__file__), toolchain["adapter_sha256"])
     studio = Path(toolchain["studio_root"]).resolve()
+    exporter = under(studio, toolchain["exporter_path"]) if "exporter_path" in toolchain else EXPORTER
+    assert_sha(exporter, toolchain["exporter_sha256"])
     require(set(toolchain["studio_sha256"]) == set(STUDIO), "Incomplete Studio renderer ledger")
     for name, digest in toolchain["studio_sha256"].items():
         assert_sha(under(studio, name), digest)
     wheels = ("Pillow", "numpy", "scipy")
     runtime = {"python": platform.python_version(), "cv2": cv2.__version__, **{name: version(name) for name in wheels}}
     require(toolchain["runtime"] == runtime, "Renderer runtime differs from toolchain lock")
-    return toolchain, studio
+    return toolchain, studio, exporter
 
 
 def source_ledger(root, contract):
@@ -228,14 +229,14 @@ def prepare(args):
     root = args.source_root.resolve()
     target = fresh_target(args.out, root, *(args.protected_root or []))
     contract = read(args.source_contract)
-    tools, studio = check_toolchain(args.toolchain)
+    tools, studio, exporter = check_toolchain(args.toolchain)
     with TemporaryDirectory(dir=target.parent, prefix=".a9-v2-") as temp:
         review = Path(temp) / "review"
         review.mkdir()
         copy_source(root, contract, review / "source")
         facts, comp, reference, flags = inspect_source(review / "source", contract, studio)
         kit = review / "kit"
-        run([EXPORTER, comp, "--studio-scripts", studio, "--out", kit, "--reference", reference, *flags])
+        run([exporter, comp, "--studio-scripts", studio, "--out", kit, "--reference", reference, *flags])
         manifest = read(kit / "manifest.json")
         binding = read(kit / "source-binding.json")
         report = read(kit / "validate.json")
@@ -384,7 +385,7 @@ def cli():
             cmd.add_argument("--protected-root", type=Path, action="append")
     args = parser.parse_args()
     if args.cmd == "readiness":
-        _, studio = check_toolchain(args.toolchain)
+        _, studio, _ = check_toolchain(args.toolchain)
         contract = read(args.source_contract)
         with TemporaryDirectory(prefix="a9-v2-readiness-") as temp:
             snapshot = Path(temp) / "source"
