@@ -26,6 +26,11 @@ function group(id: string, row: MaterialV2Layer) {
   }
 }
 
+function printUnit(row: MaterialV2Layer, id?: string) {
+  if (!row.printRole) return {}
+  return { printRole: row.printRole, ...(id && row.printRole === 'raised' ? { printGroup: id } : {}) }
+}
+
 export function buildMaterialV2Layout(pack: MaterialV2Package, assetUrl: AssetUrl) {
   const { page, layers } = pack.manifest
   const widgets = [...layers].sort((a, b) => a.z - b.z).flatMap(row => {
@@ -33,28 +38,31 @@ export function buildMaterialV2Layout(pack: MaterialV2Package, assetUrl: AssetUr
     if (row.role === 'frame') {
       const { photo } = row
       if (!photo) throw new Error(`Ảnh và aperture bắt buộc cho ${row.id}.`)
+      const print = printUnit(row, row.id)
       return [
-        group(row.id, row),
+        { ...group(row.id, row), ...print },
         {
           ...image(`${row.id}-photo`, photo.box, assetUrl(photo.asset.path), row.id),
           fit: 'cover',
           mask: assetUrl(photo.mask.path),
           slot: true,
           templateRole: 'photo',
+          ...print,
         },
-        image(`${row.id}-rim`, row.box, art, row.id),
+        { ...image(`${row.id}-rim`, row.box, art, row.id), ...print },
       ]
     }
     if (row.role === 'typography') {
       const { ink } = row
       if (!ink) throw new Error(`Thiếu nguồn mực cho ${row.id}.`)
+      const print = printUnit({ ...row, printRole: row.printRole ?? 'base' }, ink.id)
       return [
         {
           ...group(ink.id, row),
-          printRole: 'base',
+          ...print,
           materialInkSource: { id: row.id, sha256: ink.source.sha256, lockedTarget: ink.target },
         },
-        { ...image(`${ink.id}-ink`, row.box, art, ink.id), printRole: 'base' },
+        { ...image(`${ink.id}-ink`, row.box, art, ink.id), ...print },
       ]
     }
     if (row.role === 'subject') {
@@ -62,13 +70,14 @@ export function buildMaterialV2Layout(pack: MaterialV2Package, assetUrl: AssetUr
       if (!anchor) throw new Error('Thiếu vùng đặt ảnh thay cho SUBJECT.')
       return [{
         ...image(row.id, row.box, art),
+        ...printUnit(row),
         slot: true,
         templateRole: 'subject',
-        templateBorderMm: 0,
+        templateBorderMm: row.borderMm ?? 0,
         subjectFrame: { left: anchor.x, top: anchor.y, width: anchor.width, height: anchor.height },
       }]
     }
-    return [image(row.id, row.box, art)]
+    return [{ ...image(row.id, row.box, art), ...printUnit(row) }]
   })
   return {
     global: { ...pageDefault, width: page.width, height: page.height, dpi: page.dpi, record: {} },
