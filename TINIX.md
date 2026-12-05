@@ -886,3 +886,9 @@ node scripts/tinix-a9-gui-check.mjs --app http://127.0.0.1:7033 `
 ```
 
 [TINIX] `--release` trỏ tới gốc bản đang phục vụ, có `dist/index.html`. Biên nhận `--baseline` chứa `locks.zip`, `locks.draw`, `locks.reviewLock` và `catalog81` với `version`, `layoutSha256`, `rowSha256`. Catalog được mở chỉ đọc. Mỗi lượt tạo thư mục kết quả riêng dưới `--out`; nên đặt tại `.runtime/` vì bản Save/Reopen và Draw có thể chứa ảnh riêng tư.
+
+### Kiểm GUI A9 khi khởi động launcher
+
+[TINIX] Watcher của bản A9 đã ghim chạy một lượt kiểm GUI A9 sau khi frontend sẵn sàng, rồi tiếp tục theo dõi F02. Đặt `a9-gui-qa.json` cạnh thư mục `release` trong thư mục ghim cục bộ. Tệp cấu hình nhận bốn đường dẫn `archive`, `approved-draw`, `review-lock` và `baseline`; đường dẫn tương đối tính từ tệp cấu hình. Watcher lấy cổng, thư mục release và DB của chính service đang theo dõi.
+
+[TINIX] Báo cáo nằm ở `.runtime/a9-gui-<cổng>-auto/startup-*/startup.json` và dẫn đến báo cáo GUI chi tiết. Thiếu cấu hình ghi `SKIP`, lỗi ghi `FAIL`. Kết quả không điều khiển service, frontend hoặc rollback. Giữ cấu hình và toàn bộ thư mục kết quả ngoài Git.
