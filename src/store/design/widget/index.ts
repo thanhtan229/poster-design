@@ -31,6 +31,7 @@ export type TdWidgetData = TPageState & Partial<TCommonItemData> & {
   record?: any // [TINIX] { width, height, minWidth, minHeight, dir }: mọi widget đều có; khai báo ở đây (any để không buộc kiểm tra undefined ở ~25 chỗ dùng) — trước đây thiếu → ~28 lỗi vue-tsc
   hidden?: boolean // [TINIX] lớp bị ẩn: không hiện trên canvas và không xuất ảnh
   origin?: { proxy: string; original: string } // [TINIX] lớp ảnh dùng ảnh nhẹ (imgUrl = proxy) trên canvas; xuất thì đổi sang original (ảnh gốc)
+  mask?: string // [TINIX] Alpha mask URL used by image frames.
   slot?: boolean // [TINIX] (chỉ trong mẫu) lớp ảnh là KHUNG ẢNH: chỗ đặt ảnh khi "Tự áp dụng mẫu"
   frameDragMode?: 'pan' | 'frame'
   effects?: import('@/utils/tinix/image-effects').ImageEffects
