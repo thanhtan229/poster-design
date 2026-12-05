@@ -3,10 +3,13 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { parseArgs } = require('node:util')
+const { randomUUID } = require('node:crypto')
 const { performance } = require('node:perf_hooks')
 const puppeteer = require('../../service/node_modules/puppeteer')
 const { findAlphaPoint } = require('./frame-photo-probe.cjs')
 const { ids, hash, readCatalogHashes } = require('./frame-photo-catalog.cjs')
+const { writeAtomic } = require('../lib/write-atomic.cjs')
+const { checkMaterialV2 } = require('./material-v2-import-live.cjs') // [TINIX]
 
 const root = path.resolve(__dirname, '../..')
 const live = 'http://127.0.0.1:7001'
@@ -165,7 +168,7 @@ async function check(browser, app, row) {
   }
 }
 
-async function checkRelease({ app, db, out }) {
+async function checkRelease({ app, db, out, build, materialV2 = false }) {
   fs.mkdirSync(out, { recursive: true })
   const started = performance.now()
   const report = { startedAt: new Date().toISOString(), url: app, status: 'LOI', templates: [] }
@@ -175,6 +178,7 @@ async function checkRelease({ app, db, out }) {
   try {
     before = readCatalogHashes(db)
     report.buildSha256 = hash(Buffer.from(await read(app, '/home', 'arrayBuffer')))
+    if (build) assert.equal(report.buildSha256, build, 'Bản frontend đang phục vụ khác bản được yêu cầu kiểm')
     browser = await puppeteer.launch({ headless: true, timeout: 20000 })
     for (const id of ids) {
       try {
@@ -198,6 +202,15 @@ async function checkRelease({ app, db, out }) {
         report.templates.push({ id, status: 'LOI', error: error.message, photo: skippedCheck(error.message), printDialog: skippedCheck(error.message) })
         failure.push('#' + id + ': ' + error.message)
       }
+    }
+    if (build || materialV2) {
+      report.materialV2 = await checkMaterialV2({
+        browser, app, db, required: materialV2,
+        fixture: path.join(root, '.runtime/frame-photo-fixtures/locked-material.zip'),
+      })
+      const { status, importDurationMs, error, reason } = report.materialV2
+      console.log('[Material v2]', status, importDurationMs === null ? (error || reason || '') : importDurationMs + ' ms')
+      if (status === 'LOI') failure.push('Nhập Material v2: ' + error)
     }
     assert.equal(hash(Buffer.from(await read(app, '/home', 'arrayBuffer'))), report.buildSha256, 'Bản frontend đã thay đổi trong khi kiểm tra')
   } catch (error) {
@@ -223,9 +236,13 @@ async function checkRelease({ app, db, out }) {
     report.errors = failure
     report.durationMs = elapsedMs(started)
     const file = path.join(out, 'latest.json')
-    const temp = file + '.' + process.pid + '.tmp'
-    fs.writeFileSync(temp, JSON.stringify(report, null, 2) + '\n')
-    fs.renameSync(temp, file)
+    const json = JSON.stringify(report, null, 2) + '\n'
+    if (report.materialV2) {
+      const history = path.join(out, 'material-v2-history')
+      fs.mkdirSync(history, { recursive: true })
+      writeAtomic(path.join(history, Date.now() + '-' + randomUUID() + '.json'), json)
+    }
+    writeAtomic(file, json)
     if (report.status === 'LOI') console.error('[F02] LỖI', failure.join(' | '), file)
     else console.log('[F02] ĐẠT #74/#75, catalog nguyên vẹn. ' + file)
   }
@@ -236,9 +253,15 @@ async function main() {
   const { values } = parseArgs({ options: {
     app: { type: 'string', default: live },
     db: { type: 'string', default: path.join(root, 'service/data/poster.db') },
-    out: { type: 'string', default: path.join(root, '.runtime/frame-photo') },
+    out: { type: 'string' },
+    build: { type: 'string' },
+    'material-v2': { type: 'boolean' },
   } })
-  const report = await checkRelease({ app: new URL(values.app).origin, db: path.resolve(values.db), out: path.resolve(values.out) })
+  const out = values.out || path.join(root, values.build ? '.runtime/frame-photo-7001-auto' : '.runtime/frame-photo')
+  const report = await checkRelease({
+    app: new URL(values.app).origin, db: path.resolve(values.db), out: path.resolve(out),
+    build: values.build, materialV2: values['material-v2'],
+  })
   if (report.status === 'LOI') process.exitCode = 1
 }
 

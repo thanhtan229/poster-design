@@ -39,6 +39,7 @@ import { filePath, servicePort } from './configs'
 import handleTimeout from './utils/timeout'
 import { initDB } from './db'
 import { restoreSeed } from './db/seed'
+import { watchFramePhotoBuild } from './tinix/qa/frame-photo-build' // [TINIX]
 
 const port = process.env.PORT || servicePort
 const app = express()
@@ -91,9 +92,11 @@ app.use(libraryRouter) // [TINIX] /api/tinix/library/*
 
 // [TINIX] Chế độ production một cổng (npm run tinix:prod): service tự phục vụ bản build của frontend (../dist) + SPA fallback.
 // Đặt SAU các router nên mọi route API vẫn được ưu tiên.
+let servedIndex: string | undefined // [TINIX]
 if (process.argv.includes('--serve-dist') || process.env.TINIX_SERVE_DIST === '1') {
   const dist = path.resolve(process.cwd(), '..', 'dist')
-  if (fs.existsSync(path.join(dist, 'index.html'))) {
+  const index = path.join(dist, 'index.html')
+  if (fs.existsSync(index)) {
     // middleware gốc gắn Content-Type: application/json cho mọi phản hồi → gỡ để static/sendFile tự đặt đúng loại (JS module cần MIME JavaScript)
     const clearType = (req: any, res: any, next: any) => {
       res.removeHeader('Content-Type')
@@ -102,8 +105,9 @@ if (process.argv.includes('--serve-dist') || process.env.TINIX_SERVE_DIST === '1
     app.use(clearType, express.static(dist))
     app.get('*', clearType, (req: any, res: any, next: any) => {
       if (/^\/(api|static|design)\//.test(req.path)) return next()
-      res.sendFile(path.join(dist, 'index.html'))
+      res.sendFile(index)
     })
+    servedIndex = index
     console.log('[tinix] phục vụ frontend từ', dist)
   } else {
     console.warn('[tinix] TINIX_SERVE_DIST=1 nhưng chưa có dist/index.html — chạy: npm run tinix:prod -- --build')
@@ -111,4 +115,11 @@ if (process.argv.includes('--serve-dist') || process.env.TINIX_SERVE_DIST === '1
 }
 
 // [TINIX] bind to localhost only (override with HOST in service/.env)
-app.listen(Number(port), listenHost, () => console.log(`Screenshot Server start on http://${listenHost}:${port}`))
+const server = app.listen(Number(port), listenHost, () => {
+  console.log(`Screenshot Server start on http://${listenHost}:${port}`)
+  if (Number(port) === 7001 && servedIndex) { // [TINIX] Automatic post-deploy QA on the local app.
+    const stopQa = watchFramePhotoBuild(servedIndex)
+    server.once('close', stopQa)
+    process.once('exit', stopQa)
+  }
+})
