@@ -113,7 +113,7 @@ export async function warmTrimBrowser() {
   }
 }
 
-export const saveScreenshot = async (url: string, { path, width, height, thumbPath, size = 0, quality = 0, prevent, ua, devices, scale, wait }: any) => {
+export const saveScreenshot = async (url: string, { path, width, height, thumbPath, size = 0, quality = 0, prevent, ua, devices, scale, wait, allowTextFontOverhang = false }: any) => { // [TINIX]
   return new Promise(async (resolve: Function, reject: Function) => {
     let isPageLoad = false
     let browser: any = null
@@ -189,13 +189,47 @@ export const saveScreenshot = async (url: string, { path, width, height, thumbPa
       if(result && result.error){clearTimeout(regulators);browserClose();reject(Object.assign(new Error(result.error), {issues:result.issues}));return}
       if((String(url).includes('exportJob=') || new URL(url).searchParams.get('hq')==='1') && new URL(url).searchParams.get('relaxed')!=='1') { // [TINIX] relaxed=1: xuất ảnh thường, không chặn khi chữ tràn/ảnh lỗi
         try {
-          const problems = await page.evaluate(() => {
-            const errors:string[]=[]
-            for(const image of Array.from(document.querySelectorAll('#page-design img')) as HTMLImageElement[])if(image.getClientRects().length&&(!image.complete||!image.naturalWidth))errors.push('Ảnh không tải được')
-            for(const text of Array.from(document.querySelectorAll('#page-design .w-text')) as HTMLElement[])if(text.getClientRects().length&&(text.scrollWidth>text.clientWidth+3||text.scrollHeight>text.clientHeight+3))errors.push(JSON.stringify({code:'TEXT_OVERFLOW',layerId:text.id,overflowX:Math.max(0,text.scrollWidth-text.clientWidth),overflowY:Math.max(0,text.scrollHeight-text.clientHeight),message:'Chữ tràn khung'}))
+          type RenderIssues = Array<{ message: string; code?: string; layerId?: string; overflowX?: number; overflowY?: number }>
+          const problems: RenderIssues = await page.evaluate((allowFontOverhang: boolean) => {
+            const errors: RenderIssues = []
+            for (const image of Array.from(document.querySelectorAll<HTMLImageElement>('#page-design img'))) {
+              if (image.getClientRects().length && (!image.complete || !image.naturalWidth)) errors.push({ message: 'Ảnh không tải được' })
+            }
+            // [TINIX] Material text may contain authored line breaks. Subtract only
+            // the font overhang when there are no extra wrapped lines. The actual
+            // line boxes must still fit the authored height.
+            for (const text of Array.from(document.querySelectorAll<HTMLElement>('#page-design .w-text'))) {
+              if (!text.getClientRects().length) continue
+              const flow = text.querySelector<HTMLElement>(':scope > .edit-text:not(.effect-text)')
+              const style = getComputedStyle(text)
+              let extentY = text.scrollHeight
+              if (allowFontOverhang && flow && style.writingMode === 'horizontal-tb' && style.overflowY === 'visible') {
+                const authoredLines = flow.innerText.replace(/\n$/, '').split('\n').length
+                const authoredHeight = authoredLines * parseFloat(style.lineHeight)
+                if (flow.offsetHeight <= authoredHeight + 1) {
+                  extentY = Math.max(flow.offsetTop + flow.offsetHeight, extentY - Math.ceil(parseFloat(style.fontSize) / 4))
+                }
+              }
+              const overflowX = Math.max(0, text.scrollWidth - text.clientWidth)
+              const overflowY = Math.max(0, extentY - text.clientHeight)
+              if (overflowX > 3 || overflowY > 3) {
+                const axes = [overflowX > 3 ? 'ngang ' + overflowX + ' px' : '', overflowY > 3 ? 'dọc ' + overflowY + ' px' : ''].filter(Boolean)
+                errors.push({
+                  code: 'TEXT_OVERFLOW', layerId: text.id, overflowX, overflowY,
+                  message: 'Chữ tràn khung ở lớp ' + text.id + ' (' + axes.join(', ') + ').',
+                })
+              }
+            }
             return errors
-          })
-          if(problems.length){clearTimeout(regulators);browserClose();reject(Object.assign(new Error(problems.join('; ')), {issues:problems.flatMap((p:string)=>{try{return [JSON.parse(p)]}catch(_){return []}})}));return}
+          }, allowTextFontOverhang)
+          if (problems.length) {
+            clearTimeout(regulators)
+            browserClose()
+            reject(Object.assign(new Error(problems.map(problem => problem.message).join(' · ')), {
+              issues: problems.filter(problem => problem.code),
+            }))
+            return
+          }
         } catch(error) {clearTimeout(regulators);browserClose();reject(error);return}
       }
       // console.log('-> 开始截图')

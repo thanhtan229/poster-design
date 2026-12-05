@@ -4,7 +4,30 @@ export type PrintUnit={id:string;name:string;raised:boolean;cutOuterOnly?:boolea
 const MAX_SIDE=12000
 const MAX_PIXELS=100000000
 const clone=(v:any)=>JSON.parse(JSON.stringify(v))
-export function printUnits(layers:any[]):PrintUnit[]{
+// [TINIX] Preview-only shadows and their descendants belong only to the finished Draw.
+export function productionPrintLayers<T extends {uuid:string; parent?:string; printPreviewOnly?:boolean}>(layers: readonly T[]): T[] {
+ const excluded = new Set<string>()
+ const children = new Map<string, string[]>()
+ const pending: string[] = []
+ for (const layer of layers) {
+  if (layer.printPreviewOnly === true) pending.push(layer.uuid)
+  if (layer.parent) {
+   const siblings = children.get(layer.parent) || []
+   siblings.push(layer.uuid)
+   children.set(layer.parent, siblings)
+  }
+ }
+ while (pending.length) {
+  const id = pending.pop()!
+  if (excluded.has(id)) continue
+  excluded.add(id)
+  pending.push(...(children.get(id) || []))
+ }
+ return layers.filter(layer => !excluded.has(layer.uuid))
+}
+
+export function printUnits(source:any[]):PrintUnit[]{
+ const layers=productionPrintLayers(source)
  const all=new Map(layers.map(w=>[String(w.uuid),w]))
  const visible=layers.filter(layer=>{let w=layer;const seen=new Set();while(w&&!seen.has(w.uuid)){if(w.hidden)return false;seen.add(w.uuid);w=all.get(String(w.parent))}return true}); const byId=new Map(visible.map(w=>[String(w.uuid),w]))
  const rootOf=(start:any)=>{let w=start;const seen=new Set();while(w.parent&&byId.has(String(w.parent))&&!seen.has(w.uuid)){seen.add(w.uuid);w=byId.get(String(w.parent))}return w}
@@ -26,10 +49,19 @@ export function printUnits(layers:any[]):PrintUnit[]{
   }
   const raised=primary.printRole?primary.printRole==='raised':members.some(w=>w.cutoutEdit||String(w.name).includes('cắt nổi'))
   // [TINIX] The same cut mode follows the unit from the editor to the final SVG.
-  units.push({id,name:primary.printName||primary.name||'Cụm ảnh',raised,cutOuterOnly:primary.cutOuterOnly===true||undefined,
+  units.push({id,name:primary.printName||primary.name||'Cụm ảnh',raised,cutOuterOnly:roots.some(root=>root.cutOuterOnly===true)||undefined,
    ids:members.map(w=>String(w.uuid)),bounds:{x,y,width:right-x,height:bottom-y}})
  })
  return units
+}
+// [TINIX] Blank uses the existing per-piece inset, with the legacy 0.3 mm fallback.
+export function parseSvgInset(value: unknown): number | undefined {
+ if (value === undefined || (typeof value === 'string' && !value.trim())) return undefined
+ if (typeof value === 'number') return Number.isFinite(value) && value >= 0 && value <= 5 ? value : NaN
+ const decimal = typeof value === 'string' ? value.trim() : ''
+ if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(decimal)) return NaN
+ const mm = Number(decimal.replace(',', '.'))
+ return mm >= 0 && mm <= 5 ? mm : NaN
 }
 export type PrintOptions={paperWidthMm?:number;paperHeightMm?:number;marginMm:number;gapMm:number;marks?:boolean}
 // [TINIX] Positions from a completed preview and its physical sheet profile.
@@ -55,7 +87,7 @@ function markLayers(width:number,height:number,dpi:number){
  })
 }
 export function planCollagePrint(layout:any,options:PrintOptions,previous?:PrintPacking){
- const page=layout.global; const layers=layout.layers
+ const page=layout.global; const layers=Array.isArray(layout.layers)?productionPrintLayers<any>(layout.layers):layout.layers // [TINIX]
  if(!page||!Array.isArray(layers)||!Number.isFinite(Number(page.width))||!Number.isFinite(Number(page.height)))throw new Error('Thiết kế không hợp lệ')
  const dpi=Number(page.dpi)||300
  if(page.width<1||page.height<1||page.width>MAX_SIDE||page.height>MAX_SIDE||page.width*page.height>MAX_PIXELS)throw new Error('Kích thước thành phẩm vượt giới hạn xuất')
@@ -74,7 +106,7 @@ export function planCollagePrint(layout:any,options:PrintOptions,previous?:Print
   delete w.cutoutBorderUrl
  }
  const raised=printUnits(cutLayers).filter(u=>u.raised)
- const base=clone(layout);base.layers=base.layers.filter((w:any)=>!raisedIds.has(String(w.uuid)))
+ const base=clone({...layout,layers:layers.filter((w:any)=>!raisedIds.has(String(w.uuid)))}) // [TINIX]
  // Reserve gap to the right/bottom of each rectangle, including at free-space splits.
  const items=raised.map(unit=>{const width=Math.ceil(unit.bounds.width); const height=Math.ceil(unit.bounds.height)
   if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)throw new Error('Cụm có kích thước không hợp lệ: '+unit.name)

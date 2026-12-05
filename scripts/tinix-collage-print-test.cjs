@@ -12,6 +12,15 @@ assert.throws(()=>planCollagePrint(layout,{...options,marginMm:25}),/không vừ
 assert.throws(()=>planCollagePrint(layout,{...options,gapMm:-1}),/không hợp lệ/)
 const grouped={global:layout.global,layers:[image('frame',100,100,500,500,{printGroup:'photo-1',printRole:'raised'}),image('photo',120,120,460,400,{printGroup:'photo-1',printRole:'raised'}),image('g',0,0,200,200,{type:'w-group',hidden:true}),image('child',0,0,200,200,{parent:'g',printRole:'raised'})]}
 assert.equal(printUnits(grouped.layers).length,1);const gp=planCollagePrint(grouped,options);assert.equal(gp.layouts[1].layers.length,2);assert.equal(gp.layouts[1].layers[1].left-gp.layouts[1].layers[0].left,20)
+// [TINIX] One physical piece keeps its cut mode when a later independent root declares it.
+const cutGroup=[
+ image('paper',10,10,110,90,{printGroup:'F02',printRole:'raised',cutOuterOnly:false}),
+ image('slot',20,20,90,60,{printGroup:'F02',printRole:'raised'}),
+ image('note',25,75,55,10,{type:'w-text',printGroup:'F02',printRole:'raised',cutOuterOnly:true}),
+]
+assert.deepEqual(printUnits(cutGroup).map(u=>[u.id,u.ids,u.cutOuterOnly]),[['F02',['paper','slot','note'],true]])
+assert.equal(planCollagePrint({global:layout.global,layers:cutGroup},options).placements[0].cutOuterOnly,true)
+assert.equal(printUnits(cutGroup.slice(0,2))[0].cutOuterOnly,undefined)
 for(let n=1;n<40;n++){
  const data={global:layout.global,layers:Array.from({length:n},(_,i)=>image(String(i),0,0,100+(i*43)%250,100+(i*71)%350,{printRole:'raised'}))}
  const result=planCollagePrint(data,options)
