@@ -11,7 +11,7 @@
     <div v-if="needTools && printSelection.active && printSelection.clean" class="print-preview-banner">Xem nền sạch · các cụm cắt nổi tạm ẩn <button @click="printSelection.clean=false">Xem thành phẩm</button></div>
     <div v-if="needTools" id="tinix-ruler-toolbar" />
     <div v-if="needReference" id="tinix-reference-toolbar" ref="referenceToolbar" /><!-- [TINIX] Panel above the canvas viewport. -->
-    <div id="main">
+    <div id="main" @dblclick="openCoveredPhoto"> <!-- [TINIX] Handle transparent frame paper. -->
     <div id="page-design" ref="page_design" :style="{ paddingTop: dPaddingTop + 'px', minWidth:  (dPage.width * dZoom) / 100 + (padding ?? dPresetPadding) * 2 + 'px' }">
       <div
         id="out-page"
@@ -94,6 +94,8 @@ import TemplatePhotoStatus from './comps/TemplatePhotoStatus.vue'
 import PhotoEditOverlay from '@/components/modules/widgets/wImage/PhotoEditOverlay.vue' // [TINIX]
 import { computed, onMounted, ref, watch } from 'vue'
 import { getTarget } from '@/common/methods/target'
+import { openPhotoEditFromCanvas } from '@/utils/tinix/photo-frame' // [TINIX]
+import { photoBehindTransparentPaper } from '@/utils/tinix/photo-double-click'
 import setWidgetData from '@/common/methods/DesignFeatures/setWidgetData'
 import { applyImageSource } from '@/utils/tinix/photo-source' // [TINIX]
 import { fillSubjectFrame, isSubjectFrame } from '@/utils/tinix/subject-fill' // [TINIX] khung tách nền
@@ -379,6 +381,17 @@ function getScreen() {
   //   width: pageDesignEl.offsetWidth,
   //   height: pageDesignEl.offsetHeight,
   // })
+}
+
+// [TINIX] A rim above the photo receives DOM events even in the fully transparent opening.
+async function openCoveredPhoto(event: MouseEvent) {
+  if (!needTools.value || widgetStore.dSelectWidgets.length > 1 || event.altKey || event.ctrlKey || event.metaKey) return
+  const target = event.target
+  if (!(target instanceof Element) || !target.closest('.canvas-content-clip, .moveable-area')) return
+  const canvas = document.getElementById(props.pageDesignCanvasId)
+  if (!canvas) return
+  const uuid = await photoBehindTransparentPaper(canvas, { x: event.clientX, y: event.clientY }, dWidgets.value)
+  if (uuid) await openPhotoEditFromCanvas(uuid)
 }
 
 async function handleSelection(e: MouseEvent) {

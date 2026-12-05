@@ -124,6 +124,10 @@ async function exercise(page) {
   await waitWidget(mainId, { zoom: 1 })
   console.log('PASS keyboard zoom and undo while the zoom control is focused')
 
+  // [TINIX] Undo can rebuild the selection before this separate role check.
+  point = await center('#' + mainId)
+  await page.mouse.click(point.x, point.y)
+  await page.waitForSelector(role, { visible: true })
   await page.select(role, 'decoration')
   const warning = await page.waitForSelector(panel + ' [role="alert"]', { visible: true })
   assert.match(await warning.evaluate(el => el.textContent), /cấp ảnh/)
@@ -147,6 +151,58 @@ async function exercise(page) {
   await page.evaluate(id => { testStore.dWidgets.find(w => w.uuid === id).linkedPhotoId = 'missing' }, linkedId)
   await page.waitForFunction(() => /bị thiếu/.test(document.querySelector('[data-template-photo-status]')?.textContent || ''))
   console.log('PASS missing source warning')
+  await checkTransparentRim(page)
+}
+
+// [TINIX] Keep a reproducible F02 regression without depending on installed catalog data.
+async function checkTransparentRim(page) {
+  await page.evaluate(() => {
+    const svg = markup => 'data:image/svg+xml,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240">' + markup + '</svg>'
+    )
+    const size = { left: 300, top: 110, width: 240, height: 240 }
+    const group = testImage('rim-group', size.left, { ...size, type: 'w-group', isContainer: true, rotate: 12 })
+    const photo = testImage('rim-photo', size.left, {
+      ...size, parent: group.uuid, slot: true, fit: 'cover',
+      mask: svg('<circle cx="120" cy="120" r="66" fill="white"/>'),
+    })
+    const paper = testImage('rim-paper', size.left, {
+      ...size, parent: group.uuid, fit: 'fill',
+      imgUrl: svg('<path fill="tan" fill-rule="evenodd" d="M0 0h240v240H0z M22 22h196v196H22z"/>'),
+    })
+    testStore.setDWidgets([group, photo, paper])
+    testCanvas.updateDPage()
+  })
+  await page.waitForFunction(() => document.querySelector('#rim-paper img')?.naturalWidth === 240)
+  const clickPoint = async (x, y, count) => {
+    const point = await page.$eval('#rim-paper', (el, x, y) => {
+      const b = el.getBoundingClientRect()
+      const g = new DOMMatrix(getComputedStyle(el.parentElement).transform)
+      const center = new DOMPoint(x - 120, y - 120)
+      return { x: b.x + b.width / 2 + g.a * center.x + g.c * center.y, y: b.y + b.height / 2 + g.b * center.x + g.d * center.y }
+    }, x, y)
+    await page.mouse.click(point.x, point.y, { count, delay: 25 })
+  }
+  // Observe the event path to ensure this is a genuine hit through the rim.
+  await page.evaluate(() => {
+    document.addEventListener('dblclick', event => {
+      window.testFrameDoubleClickTarget = event.target.closest('.layer[data-uuid]')?.dataset.uuid
+    }, { capture: true, once: true })
+  })
+  await clickPoint(120, 120, 2)
+  await page.waitForSelector(overlay, { visible: true })
+  assert.equal(await page.evaluate(() => window.testFrameDoubleClickTarget), 'rim-paper')
+  assert.equal(await page.evaluate(() => testStore.dActiveElement.uuid), 'rim-photo')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector(overlay, { hidden: true })
+  await page.waitForFunction(() => testStore.dActiveElement.uuid === 'rim-group')
+
+  for (const [x, y] of [[120, 12], [49, 49]]) {
+    await clickPoint(x, y, 2)
+    // The positive path waits for mask decoding and deferred selection before entering.
+    await assert.rejects(page.waitForSelector(overlay, { visible: true, timeout: 500 }), { name: 'TimeoutError' })
+  }
+  console.log('PASS rotated rim: opening selects photo; solid rim and points outside the mask do not open crop mode')
 }
 
 // [TINIX] The shared runner owns the browser, timing, artifacts and result status.

@@ -187,6 +187,19 @@ export function canEditPhoto(w: any): boolean {
   return !!w && w.type === 'w-image' && (w.fit === 'cover' || isFitPhotoFrame(w)) && !w.lock && !w.isNinePatch
 }
 
+// [TINIX] Let the two mousedown selections settle, then select the actual photo.
+export async function openPhotoEditFromCanvas(uuid: string) {
+  const widgets = useWidgetStore()
+  const wait = (ms: number) => new Promise(resolve => { setTimeout(resolve, ms) })
+  await wait(30)
+  if (widgets.dSelectWidgets.length > 1) return
+  if (widgets.dActiveElement?.uuid !== uuid) {
+    widgets.selectWidget({ uuid })
+    for (let i = 0; i < 20 && widgets.dActiveElement?.uuid !== uuid; i++) await wait(10)
+  }
+  if (widgets.dActiveElement?.uuid === uuid && canEditPhoto(widgets.dActiveElement)) enterPhotoEdit(uuid)
+}
+
 export function enterPhotoEdit(uuid: string) {
   if (photoEdit.uuid === uuid) return
   photoEdit.uuid = uuid
