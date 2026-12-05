@@ -24,6 +24,7 @@ import * as materialsRepo from '../db/materials'
 import * as fontsRepo from '../db/fonts'
 import * as templateCategoriesRepo from '../db/templateCategories'
 import { listAssetCategories } from '../db/assetCategories'
+import { matchesAsset, normalizeAssetQuery } from '../tinix/assetLibrary' // [TINIX]
 
 // design/list 获取模板列表
 export async function getTemplates(req: any, res: Response) {
@@ -104,14 +105,12 @@ export async function getMaterial(req: any, res: Response) {
    * @apiVersion 1.0.0
    * @apiGroup design
    */
-  const all = materialsRepo.getMaterials(req.query.cate)
-  // [TINIX] có page thì trả về đúng trang + total (trước đây luôn trả cả danh sách, cuộn vô hạn bị lặp ảnh)
-  const page = Math.floor(Number(req.query?.page))
-  if (page > 0) {
-    const pageSize = Math.min(100, Math.max(1, Math.floor(Number(req.query?.pageSize) || 20)))
-    return send.success(res, { list: all.slice((page - 1) * pageSize, page * pageSize), total: all.length })
-  }
-  send.success(res, { list: all })
+  // [TINIX] The catalog overview searches across its displayed categories.
+  const all = req.query.scope === 'all' && !req.query.cate
+    ? listAssetCategories('materials').flatMap(({ cate }: { cate: string }) =>
+      materialsRepo.getMaterials(cate).map(item => ({ ...item, libraryCategory: cate })))
+    : materialsRepo.getMaterials(req.query.cate)
+  sendAssetList(req, res, all, true)
 }
 
 // design/imgs 获取照片素材
@@ -121,7 +120,21 @@ export async function getPhotos(req: any, res: Response) {
    * @apiVersion 1.0.0
    * @apiGroup design
    */
-  const list = materialsRepo.getPhotos(req.query.cate)
+  // [TINIX] Legacy callers without a page size still receive the complete category.
+  const all = req.query.scope === 'all' && !req.query.cate
+    ? listAssetCategories('photos').flatMap(({ cate }: { cate: string }) => materialsRepo.getPhotos(cate))
+    : materialsRepo.getPhotos(req.query.cate)
+  sendAssetList(req, res, all, req.query.pageSize !== undefined)
+}
+
+function sendAssetList(req: any, res: Response, all: any[], paginate: boolean) {
+  const query = normalizeAssetQuery(req.query.search)
+  const list = query ? all.filter(item => item && matchesAsset(item, query)) : all
+  const page = Math.floor(Number(req.query.page))
+  if (paginate && page > 0) {
+    const pageSize = Math.min(100, Math.max(1, Math.floor(Number(req.query.pageSize) || 20)))
+    return send.success(res, { list: list.slice((page - 1) * pageSize, page * pageSize), total: list.length })
+  }
   send.success(res, { list })
 }
 

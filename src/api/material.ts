@@ -14,6 +14,10 @@ export const getAssetCategories = (type: 'materials' | 'photos') => fetch<{ list
 type TGetListParam = {
   first_id?: number
   second_id?: string
+  // [TINIX] Library search is scoped to the current category or tab.
+  search?: string
+  scope?: 'all'
+  page?: number
   cate?: string | number
   pageSize?: number
 }
@@ -34,6 +38,9 @@ export type TGetListData = {
   width: number
   thumbUrl: string
   imgUrl: string
+  name?: string // [TINIX] legacy display name
+  libraryCategory?: string
+  _libraryRef?: { kind: 'material'; cate: string; url: string }
 }
 
 export type TGetListResult = TPageRequestResult<TGetListData[]>
@@ -77,6 +84,8 @@ type TGetFontSubExtra = {
 export const getFontSub = (params: TGetFontSubParam, extra: TGetFontSubExtra = {}) => fetch<Blob | string>('design/font_sub', params, 'get', {}, extra)
 
 type TGetImageListParams = {
+  search?: string // [TINIX]
+  scope?: 'all'
   page?: number
   pageSize?: number
   cate?: string | number
@@ -90,6 +99,7 @@ export type TGetImageListResult = {
   user_id: number
   id: string
   thumb?: string
+  name?: string // [TINIX]
 } & Partial<IGetTempListData>
 
 // 图库列表

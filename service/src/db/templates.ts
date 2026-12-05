@@ -16,6 +16,8 @@ import { TemplateListItem, TemplateRow } from './types'
 import { photosCondition, photoCountBuckets } from '../tinix/templateSlots' // [TINIX]
 import { visibleCondition } from '../tinix/collageGroups' // [TINIX]
 
+import { componentTextEditability, normalizeAssetQuery, unwrapDesignData } from '../tinix/assetLibrary' // [TINIX]
+
 const LIST_FIELDS = 'id, title, cover, width, height, state, photo_slots' // [TINIX] photo_slots: số khung ảnh đã đánh dấu
 
 type ListOptions = { page: number; pageSize: number; cate?: string; search?: string; categoryId?: number; uncategorized?: boolean; photos?: string }
@@ -36,7 +38,14 @@ function baseConditions(type: 0 | 1, options: ListOptions): { conditions: string
   } else {
     conditions.push(visibleCondition('templates', 'template_group_links')) // [TINIX] "Tất cả": bỏ mẫu chỉ thuộc nhóm ẩn
   }
-  if (options.search) {
+  // [TINIX] Search component titles before counting and paging.
+  if (type === 1) {
+    const query = normalizeAssetQuery(options.search)
+    if (query) {
+      conditions.push('instr(tinix_asset_query(title), @query) > 0')
+      params.query = query
+    }
+  } else if (options.search) {
     // [TINIX] khớp tên hoặc đúng mã số mẫu (gõ "66" ra mẫu mã 66)
     conditions.push('(title LIKE @search OR CAST(id AS TEXT) = @searchId)')
     params.search = `%${options.search}%`
@@ -59,7 +68,12 @@ export function listPage(type: 0 | 1, options: ListOptions): { list: TemplateLis
   photosCond && conditions.push(photosCond)
   const where = conditions.join(' AND ')
   const total = Number(getDB().prepare(`SELECT COUNT(*) AS total FROM templates WHERE ${where}`).get(params)?.total || 0)
-  const list = getDB().prepare(`SELECT ${LIST_FIELDS} FROM templates WHERE ${where} ORDER BY used_at DESC, id DESC LIMIT @pageSize OFFSET @offset`).all(params) // [TINIX] dùng gần đây trước
+  // [TINIX] Only read component layer data for the visible page.
+  const fields = type === 1 ? LIST_FIELDS + ', data' : LIST_FIELDS
+  const rows = getDB().prepare(`SELECT ${fields} FROM templates WHERE ${where} ORDER BY used_at DESC, id DESC LIMIT @pageSize OFFSET @offset`).all(params)
+  const list = type === 1
+    ? rows.map(({ data, ...item }: TemplateListItem & { data: string }) => ({ ...item, textEditability: componentTextEditability(data) }))
+    : rows
   return { list, total }
 }
 
@@ -70,9 +84,7 @@ export function getDetail(id: number, type: 0 | 1): any | null {
     .get(id, type)
   if (!row) return null
   try {
-    const parsed = JSON.parse(row.data)
-    // 兼容历史导入记录：旧详情文件外层包含 id/cover/data，真正设计数据在 data 字符串中。
-    const designData = parsed && typeof parsed.data === 'string' ? parsed.data : row.data
+    const designData = unwrapDesignData(row.data) // [TINIX]
     JSON.parse(designData)
     return {
       id: row.id,

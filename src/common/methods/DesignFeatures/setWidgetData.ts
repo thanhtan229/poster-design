@@ -19,6 +19,7 @@
 import i18n from '@/languages'
 import setImageData from '@/common/methods/DesignFeatures/setImage'
 import { applyImageSource } from '@/utils/tinix/photo-source' // [TINIX]
+import { assetDisplayName } from '@/utils/tinix/library-search' // [TINIX]
 // import wText from '@/components/modules/widgets/wText/wText.vue'
 import { wTextSetting } from '@/components/modules/widgets/wText/wTextSetting'
 // import wImage from '@/components/modules/widgets/wImage/wImage.vue'
@@ -59,6 +60,10 @@ export default async function(type: string, item: TCommonItemData, data: Record<
     }
   }
   // [TINIX] chất liệu kéo từ tab Chất liệu: nhớ mục gốc để lưu ngược về thư viện
-  if (item?.value?._libraryRef && (type === 'image' || type === 'svg' || type === 'mask')) setting.libraryRef = item.value._libraryRef
+  if (item?.value && (type === 'image' || type === 'svg' || type === 'mask')) {
+    if (item.value._libraryRef) setting.libraryRef = item.value._libraryRef
+    const name = assetDisplayName(item.value)
+    if (name) setting.layerName = name
+  }
   return setting
 }

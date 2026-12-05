@@ -12,6 +12,8 @@
         </Tabs>
         <color-select v-show="state.mode === 'color'" v-model="state.innerElement.backgroundColor" :modes="['solid', 'gradient']" @change="colorChange" />
         <div v-if="state.mode === 'image' && state.innerElement.backgroundImage" style="margin-top: 1.2rem">
+          <!-- [TINIX] Show the catalog name for a background applied to the page. -->
+          <div v-if="backgroundTitle" class="background-asset-name">{{ backgroundTitle }}</div>
           <div class="backgroud-wrap">
             <el-image style="height: 100%" :src="state.innerElement.backgroundImage" fit="contain"></el-image>
             <div class="bg-control">
@@ -47,7 +49,9 @@
 <script lang="ts" setup>
 // 画布组件样式
 // const NAME = 'page-style'
-import { nextTick, onMounted, reactive, watch } from 'vue'
+import { nextTick, onMounted, reactive, ref, watch } from 'vue'
+import api from '@/api' // [TINIX]
+import { assetDisplayName } from '@/utils/tinix/library-search'
 import colorSelect, { colorChangeData } from '@/components/modules/settings/colorSelect.vue'
 import uploader, { TUploadDoneData } from '@/components/common/Uploader/index.vue'
 import _dl from '@/common/methods/download'
@@ -87,6 +91,22 @@ const state = reactive<TState>({
 // const { dActiveElement } = useSetupMapGetters(['dActiveElement'])
 const { dActiveElement } = storeToRefs(widgetStore)
 let _localTempBG: string | null = null
+
+// [TINIX] Resolve by the actual background URL, including backgrounds in older designs.
+const backgroundTitle = ref('')
+watch(() => state.innerElement.backgroundImage, async (url, _, onCleanup) => {
+  backgroundTitle.value = ''
+  if (!url) return
+  let current = true
+  onCleanup(() => { current = false })
+  try {
+    const { list } = await api.material.getList({ cate: 'background' })
+    const asset = list.find(item => item.url === url)
+    if (current && asset) backgroundTitle.value = assetDisplayName(asset)
+  } catch {
+    // The background preview does not depend on catalog availability.
+  }
+})
 
 watch(
   () => dActiveElement.value,
@@ -193,6 +213,11 @@ async function shiftOut() {
 </script>
 
 <style lang="less" scoped>
+.background-asset-name {
+  margin-bottom: 5px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
 #page-style {
   height: 100%;
   width: 100%;

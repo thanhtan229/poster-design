@@ -23,6 +23,8 @@ import { storeToRefs } from 'pinia'
 import { useWidgetStore } from '@/store'
 import { libraryTarget, saveToLibrary } from '@/utils/tinix/library-save'
 import { getComp } from '@/utils/tinix/library-api'
+import api from '@/api'
+import { assetDisplayName } from '@/utils/tinix/library-search'
 
 const ws = useWidgetStore()
 const { dActiveElement, dWidgets } = storeToRefs(ws)
@@ -41,17 +43,23 @@ const hasRef = computed(() => !!target.value?.ref && target.value.ref.kind === t
 
 watch(
   () => (hasRef.value ? JSON.stringify(target.value?.ref) : ''),
-  async (key) => {
+  async (_, __, onCleanup) => {
+    const r = hasRef.value ? target.value?.ref : undefined
     refName.value = ''
-    if (!key) return
-    const r: any = target.value?.ref
-    if (r.kind === 'comp') {
-      try {
-        refName.value = (await getComp(r.id)).title
-      } catch {
-        refName.value = ''
-      }
-    } else refName.value = String(r.url || '').startsWith('<svg') ? 'SVG' : String(r.url || '').split('/').pop() || ''
+    if (!r) return
+    let current = true
+    onCleanup(() => { current = false })
+    const fallback = target.value?.root.layerName ||
+      (r.kind === 'material' ? r.url.startsWith('<svg') ? 'SVG' : r.url.split('/').pop() : '') || ''
+    refName.value = fallback
+    try {
+      // The catalog is also the source of truth for references from older designs.
+      const item = r.kind === 'comp' ? await getComp(r.id)
+        : (await api.material.getList({ cate: r.cate })).list.find(item => item.url === r.url)
+      if (current && item) refName.value = assetDisplayName(item) || fallback
+    } catch {
+      // Keep the inserted layer name or legacy filename if the catalog is unavailable.
+    }
   },
   { immediate: true },
 )

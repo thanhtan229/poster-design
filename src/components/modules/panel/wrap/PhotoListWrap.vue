@@ -14,161 +14,101 @@
  * @LastEditTime: 2024-08-14 18:50:09
 -->
 <template>
-  <div class="wrap">
-    <search-header type="none" @change="searchChange" />
-    <div style="height: 0.5rem" />
-    <classHeader v-show="!state.currentCategory" :types="state.types" @select="selectTypes">
+  <!-- [TINIX] Search by name or tag in the open photo category. -->
+  <div class="asset-library">
+    <search-header v-model="keyword" type="none" show-clear :has-query="!!query" @submit="search" />
+    <classHeader v-show="!showingResults" class="asset-library__overview" :types="categories" @select="selectCategory">
       <template v-slot="{ index }">
-        <photo-list :isShort="true" :listData="state.showList[index]" @load="getDataList" @drag="dragStart($event, state.showList[index])" @select="selectImg($event, state.showList[index])" />
+        <photo-list :isShort="true" :listData="previews[index]" show-names
+          @drag="dragStart($event, previews[index])" @select="selectImg($event, previews[index])" />
       </template>
     </classHeader>
-    <div v-if="state.currentCategory">
-      <classHeader :is-back="true" @back="back">{{ state.currentCategory.name }}</classHeader>
-      <br /><br /><br />
-      <div style="margin: 0 1rem; height: 100vh">
-        <photo-list :isDone="state.loadDone" :listData="state.recommendImgList" @load="getDataList" @drag="dragStart" @select="selectImg" />
-      </div>
+    <div v-if="showingResults" :key="session" class="asset-library__results photo-results">
+      <button v-if="category" type="button" class="asset-library__back" @click="selectCategory(null)">
+        <span aria-hidden="true">‹</span> {{ category.name }}
+      </button>
+      <LibraryResultsStatus :loading="loading && !items.length" :failed="failed" :empty="done && items.length === 0"
+        :can-clear="!!query" @retry="retry" @clear="search('')" />
+      <photo-list v-if="items.length" :isDone="done" :listData="items" show-names
+        @load="load" @drag="dragStart($event, items)" @select="selectImg($event, items)" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-// 图片列表
-// const NAME = 'img-list-wrap'
-import { reactive, onMounted } from 'vue'
-// import wImage from '../../widgets/wImage/wImage.vue'
-import wImageSetting from '../../widgets/wImage/wImageSetting'
-import api from '@/api'
-
-import setImageData from '@/common/methods/DesignFeatures/setImage'
-import { applyImageSource } from '@/utils/tinix/photo-source' // [TINIX]
-import eventBus from '@/utils/plugins/eventBus' // [TINIX]
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import api from '@/api'
+import type { TGetImageListResult } from '@/api/material'
+import wImageSetting from '../../widgets/wImage/wImageSetting'
+import setImageData from '@/common/methods/DesignFeatures/setImage'
+import { applyImageSource } from '@/utils/tinix/photo-source'
+import { assetDisplayName, useLibrarySearch } from '@/utils/tinix/library-search'
+import LibraryResultsStatus from '@/components/business/library/LibraryResultsStatus.vue'
+import '@/components/business/library/asset-library.less'
+import eventBus from '@/utils/plugins/eventBus'
 import { useControlStore, useCanvasStore, useWidgetStore } from '@/store'
-import { TGetImageListResult } from '@/api/material'
 
-type TProps = {
-  active?: boolean
-}
-
-type TState = {
-  recommendImgList: TGetImageListResult[]
-  loadDone: boolean
-  page: number
-  currentCategory: TCurrentCategory | null
-  types: { id?: number; cate?: string; name: string }[]
-  showList: TGetImageListResult[][]
-}
-
-type TCurrentCategory = {
-  name: string
-  id?: number
-  cate?: string
-}
-
-defineProps<TProps>()
-
+defineProps<{ active?: boolean }>()
 const controlStore = useControlStore()
 const widgetStore = useWidgetStore()
-
 const { dPage } = storeToRefs(useCanvasStore())
-const state = reactive<TState>({
-  recommendImgList: [],
-  loadDone: false,
-  page: 0,
-  currentCategory: null,
-  types: [],
-  showList: [],
-})
-let loading = false
+const categories = ref<{ cate: string; name: string }[]>([])
+const previews = ref<TGetImageListResult[][]>([])
+const { category, keyword, query, items, loading, done, failed, showingResults, session, load, reset, search, selectCategory, retry } =
+  useLibrarySearch<TGetImageListResult>(options =>
+    api.material.getImagesList({ ...options, scope: options.cate === undefined ? 'all' : undefined }))
 
 async function loadTypes() {
-  if (state.types.length <= 0) {
-    const categoryRes: any = await api.material.getAssetCategories('photos')
-    state.types = Array.isArray(categoryRes?.list) ? categoryRes.list : []
-    for (const iterator of state.types) {
-      const { list } = await api.material.getImagesList({ cate: iterator.cate || iterator.id, pageSize: 2 })
-      state.showList.push(list)
-    }
-  }
+  const result = await api.material.getAssetCategories('photos')
+  const types = result.list || []
+  const lists = await Promise.all(types.map(async ({ cate }) => {
+    const { list } = await api.material.getImagesList({ cate, page: 1, pageSize: 2 })
+    return list
+  }))
+  previews.value = lists
+  categories.value = types
 }
-onMounted(loadTypes)
-// [TINIX] dải ảnh phía dưới vừa ★ / gỡ ảnh khỏi thư viện: tải lại nhóm + ảnh để thấy ngay
-eventBus.on('tinix:photos-library-changed', () => {
-  Object.assign(state, { types: [], showList: [], recommendImgList: [], page: 0, loadDone: false, currentCategory: null })
-  loading = false
-  loadTypes()
+
+function reloadLibrary() {
+  void loadTypes()
+  void reset()
+}
+onMounted(() => {
+  void loadTypes()
+  eventBus.on('tinix:photos-library-changed', reloadLibrary)
 })
+onBeforeUnmount(() => eventBus.off('tinix:photos-library-changed', reloadLibrary))
 
 const selectImg = async (index: number, list: TGetImageListResult[]) => {
-  const item = list ? list[index] : state.recommendImgList[index]
-
-  // store.commit('setShowMoveable', false) // 清理掉上一次的选择
-  controlStore.setShowMoveable(false) // 清理掉上一次的选择
-
-  let setting = JSON.parse(JSON.stringify(wImageSetting))
-  const img = await setImageData(item) // await getImage(item.url)
+  const item = list[index]
+  controlStore.setShowMoveable(false)
+  const setting = JSON.parse(JSON.stringify(wImageSetting))
+  const img = await setImageData(item)
   setting.width = img.width
-  setting.height = img.height // parseInt(100 / item.value.ratio, 10)
-  applyImageSource(setting, { url: item.url, hq: (item as any).hq }) // [TINIX] mục "Yêu thích": url = ảnh nhẹ, hq = ảnh gốc
+  setting.height = img.height
+  applyImageSource(setting, { url: item.url, hq: (item as any).hq })
+  const name = assetDisplayName(item)
+  if (name) setting.layerName = name
   const { width: pW, height: pH } = dPage.value
   setting.left = pW / 2 - img.width / 2
   setting.top = pH / 2 - img.height / 2
-
   widgetStore.addWidget(setting)
-  // store.dispatch('addWidget', setting)
-}
-
-const getDataList = async () => {
-  if (state.loadDone || loading) {
-    return
-  }
-  loading = true
-  state.page += 1
-  let { list = [], total } = await api.material.getImagesList({ cate: state.currentCategory?.cate || state.currentCategory?.id, page: state.page, pageSize: 30 })
-  list.length <= 0 ? (state.loadDone = true) : (state.recommendImgList = state.recommendImgList.concat(list))
-  if (list.length < 30 || (Number.isFinite(Number(total)) && state.recommendImgList.length >= Number(total))) state.loadDone = true
-  setTimeout(() => {
-    loading = false
-  }, 100)
 }
 
 const dragStart = (index: number, list: TGetImageListResult[]) => {
-  const item = list ? list[index] : state.recommendImgList[index]
-
-  widgetStore.setSelectItem({ data: { value: item }, type: 'image' })
-  // store.commit('selectItem', { data: { value: item }, type: 'image' })
+  widgetStore.setSelectItem({ data: { value: list[index] }, type: 'image' })
 }
-
-const searchChange = (e: Event) => {
-  console.log(e)
-}
-
-const selectTypes = (item: TCurrentCategory) => {
-  state.currentCategory = item
-  getDataList()
-}
-
-const back = () => {
-  state.currentCategory = null
-  state.page = 0
-  state.loadDone = false
-  state.recommendImgList = []
-}
-
-defineExpose({
-  selectImg,
-  getDataList,
-  dragStart,
-  searchChange,
-  selectTypes,
-  back,
-})
 </script>
 
-<style lang="less" scoped>
-.wrap {
-  width: 100%;
-  height: 100%;
+<style scoped>
+.photo-results {
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px;
+}
+.photo-results :deep(.img-list-wrap) {
+  min-height: 0;
+  flex: 1;
 }
 </style>

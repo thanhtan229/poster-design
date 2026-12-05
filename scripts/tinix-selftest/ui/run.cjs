@@ -9,6 +9,9 @@ const groups = {
   menu: { menu: './menu.cjs', keyboard: './menu-keyboard.cjs' },
   arrangement: { arrangement: './arrangement.cjs' },
   undo: { removals: '../history-removals.cjs', deletion: './undo-delete.cjs', feedback: './undo-feedback.cjs' },
+  // [TINIX] Library checks share the same editor harness and isolated catalog fixtures.
+  library: { 'search-pagination': './library.cjs', 'white-mask-thumbnail': './library.cjs', 'live-text-edit': './library.cjs' },
+  'image-frame': { 'double-click-edit': '../image-frame-ui.cjs' }, // [TINIX] Record frame results alongside other browser cases.
 }
 
 function parse(args) {
@@ -28,7 +31,7 @@ function parse(args) {
 async function run(args = []) {
   const cases = parse(args)
   if (!cases) {
-    console.log('Usage: npm run tinix:test-ui -- [selection|menu|arrangement|undo ...] [--case=NAME]\n' +
+    console.log(`Usage: npm run tinix:test-ui -- [${Object.keys(groups).join('|')} ...] [--case=NAME]\n` +
       Object.entries(groups).map(([group, entries]) => `  ${group}: ${Object.keys(entries).join(', ')}`).join('\n'))
     return []
   }
@@ -51,8 +54,9 @@ async function run(args = []) {
           isolation = await browser.createBrowserContext()
           await Promise.race([
             (async () => {
-              context = await createEditor(isolation)
-              await require(test.file)(context)
+              context = await createEditor(isolation, { waitForMenuState: label === 'menu/menu' }) // [TINIX]
+              const tests = require(test.file)
+              await (typeof tests === 'function' ? tests : tests[test.name])(context)
               assert.deepEqual(context.errors, [], `${label}: uncaught browser errors`)
             })(),
             new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} exceeded 180 seconds`)), 180000) }),
