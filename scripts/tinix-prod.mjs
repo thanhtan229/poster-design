@@ -5,12 +5,17 @@
 //   npm run tinix:prod -- --build     → ép build lại
 //   npm run tinix:prod -- --no-build  → không build, dùng dist/ hiện có
 // Ctrl+C dừng app. Dữ liệu dùng chung với chế độ dev (service/data, service/static).
-import { spawn, spawnSync } from 'node:child_process'
+import { fork, spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readPreflightNode } from './lib/read-preflight-node.mjs'
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+// [TINIX] The local marker pins the approved RC01 frontend/backend across restarts.
+const checkoutRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const rc01 = path.join(checkoutRoot, '.runtime', 'a9-production-rc01')
+const approvedReleaseActive = fs.existsSync(path.join(rc01, 'active'))
+const root = approvedReleaseActive ? path.join(rc01, 'release') : checkoutRoot
 const dist = path.join(root, 'dist', 'index.html')
 const args = process.argv.slice(2)
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx'
@@ -33,7 +38,7 @@ function newestSource() {
 
 const hasDist = fs.existsSync(dist)
 const stale = hasDist && newestSource() > fs.statSync(dist).mtimeMs
-const needBuild = !args.includes('--no-build') && (args.includes('--build') || !hasDist || stale)
+const needBuild = !approvedReleaseActive && !args.includes('--no-build') && (args.includes('--build') || !hasDist || stale)
 if (needBuild) {
   console.log(hasDist ? (stale ? 'Mã nguồn mới hơn bản build → build lại frontend…' : 'Build lại frontend…') : 'Chưa có bản build → build frontend (lần đầu ~15 giây)…')
   const r = spawnSync(`${npx} vite build`, { cwd: root, shell: true, stdio: 'inherit' })
@@ -50,9 +55,32 @@ const env = {
   TINIX_DRAW_URL: `http://127.0.0.1:${port}/draw`, // trang vẽ để Puppeteer xuất ảnh
   TS_NODE_TRANSPILE_ONLY: 'true',
 }
-const child = spawn(`${npx} ts-node src/main.ts --serve-dist`, { cwd: path.join(root, 'service'), shell: true, env, stdio: 'inherit' })
-child.on('exit', (code) => process.exit(code ?? 0))
+const service = path.join(root, 'service')
+// [TINIX] Reuse the exact executable selected by preflight on every pinned A9 start.
+const node = approvedReleaseActive ? readPreflightNode(path.join(rc01, 'preflight-last.json')) : undefined
+const tsNode = path.join(service, 'node_modules', 'ts-node', 'register', 'transpile-only.js')
+const child = node
+  ? spawn(node, ['--require', tsNode, 'src/main.ts', '--serve-dist'], { cwd: service, env, stdio: 'inherit' })
+  : spawn(`${npx} ts-node src/main.ts --serve-dist`, { cwd: service, shell: true, env, stdio: 'inherit' })
+// [TINIX] The unpinned service already owns its watcher. Use the launcher only for pinned A9.
+const qa = approvedReleaseActive
+  ? fork(path.join(checkoutRoot, 'scripts/tinix-selftest/watch-a9-frontend.cjs'), [dist, port], {
+    cwd: path.join(checkoutRoot, 'service'), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true,
+  })
+  : undefined
+qa?.on('error', error => console.error('[A9 QA] ' + error.message))
+const disconnectQa = () => { if (qa?.connected) qa.disconnect() }
+child.on('error', error => {
+  console.error('[TINIX] Không khởi động được backend: ' + error.message)
+  disconnectQa()
+  process.exitCode = 1
+})
+child.on('exit', (code) => {
+  disconnectQa()
+  process.exit(code ?? 0)
+})
 const stop = () => {
+  disconnectQa()
   if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'])
   else child.kill('SIGTERM')
   setTimeout(() => process.exit(0), 500)

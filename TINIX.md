@@ -868,3 +868,8 @@ Báo cáo tự động nằm ở `.runtime/frame-photo-7001-auto/latest.json` v�
 - [TINIX] `scripts/tinix-release-requests.mjs` dùng chung phép phân loại với bộ kiểm trình duyệt khi phát hành A9. Chỉ POST rỗng đến đúng endpoint warmup cùng origin được phân loại là thao tác trong bộ nhớ. Preflight yêu cầu HTTP 204 và kiểm SHA của mọi tệp DB/static trước và sau.
 - [TINIX] Quy trình A9 cục bộ gọi preflight trước khi dừng listener production. Chạy `activate.ps1 -PreflightOnly` trong thư mục bàn giao cục bộ để chỉ kiểm candidate, hoặc gọi script PowerShell trong repo với `-ReleaseRoot`, `-IndexSha256` và `-Port`. Kết quả khác PASS chặn bước chuyển cổng.
 - [TINIX] Báo cáo preflight ghi `timingsMs.backendStartup` từ lúc gọi tiến trình backend đến khi service báo đã lắng nghe, và `timingsMs.rendererWarmup` từ lúc gửi POST đến khi đọc xong phản hồi HTTP 204. Hai số đo dùng đồng hồ đơn điệu và không gồm bước đối chiếu SHA.
+
+### Khởi động A9 bằng Node đã qua preflight
+
+- [TINIX] Khi bản A9 có marker `active`, launcher đọc `preflight-last.json`, kiểm đường dẫn và phiên bản Node rồi gọi ts-node trực tiếp bằng executable đó. Bản phát hành được giữ nguyên qua lần khởi động lại. Báo cáo preflight thiếu hoặc Node đổi phiên bản thì dừng khởi động A9.
+- [TINIX] Launcher mở watcher riêng cho bản A9 đã ghim. Watcher dùng bộ kiểm F02/Material v2 ở chế độ chỉ đọc và lưu báo cáo. Nó không quyết định phát hành, thay frontend hoặc ghi catalog. Launcher giữ đường khởi động hiện có cho checkout không ghim A9.
