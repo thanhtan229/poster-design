@@ -14,220 +14,126 @@
  * @LastEditTime: 2024-09-25 00:39:00
 -->
 <template>
-  <div class="wrap">
-    <search-header v-model="state.searchKeyword" type="none" @change="searchChange" />
-    <div style="height: 0.5rem" />
-    <!-- <div class="types">
-      <div v-for="(t, ti) in types" :key="ti + 't'" :style="{ backgroundColor: colors[ti] }" :class="['types__item', { 'types--select': currentType === t.id }]" @click="selectType(t)"></div>
-    </div> -->
-    <!-- <div class="tags">
-      <el-check-tag v-for="(t2, t2i) in sub" :key="t2i + 't2'" :checked="t2.id === currentCheck" class="tags__item" @click="tagsChange(t2.id)">{{ t2.name }}</el-check-tag>
-    </div> -->
-    <classHeader v-show="!state.currentCategory" :types="state.types" @select="selectTypes">
+  <!-- [TINIX] Search the current scope, or the whole tab from the category overview. -->
+  <div class="asset-library">
+    <search-header v-model="keyword" type="none" show-clear :has-query="!!query" @submit="search" />
+    <classHeader v-show="!showingResults" class="asset-library__overview" :types="categories" @select="selectCategory">
       <template v-slot="{ index }">
-        <div class="list-wrap">
-          <div v-for="(item, i) in state.showList[index]" :key="i + 'sl'" class="tinix-lib-cell" draggable="false" @mousedown="dragStart($event, item)" @mousemove="mousemove" @mouseup="mouseup" @click.stop="selectItem(item)" @dragstart="dragStart($event, item)">
-            <el-image class="list__img-thumb" :src="item.thumb" fit="contain" lazy loading="lazy" />
-            <LibraryItemMenu kind="material" :item="item" @edit="openEdit" /><!-- [TINIX] sửa / xóa -->
-          </div>
+        <div class="asset-library__grid asset-library__grid--preview">
+          <LibraryAssetCard v-for="item in previews[index]" :key="item.url" :name="assetDisplayName(item) || $t('tinix.ui.library.defaultMaterial')"
+            :thumb="item.thumb || item.url" :mask="item.type === 'mask'"
+            @start="dragStart($event, item)" @move="mousemove" @stop="mouseup" @select="selectItem(item)">
+            <LibraryItemMenu kind="material" :item="item" @edit="openEdit" />
+          </LibraryAssetCard>
         </div>
       </template>
     </classHeader>
 
-    <ul v-if="state.currentCategory" v-infinite-scroll="load" class="infinite-list" :infinite-scroll-distance="150" style="overflow: auto">
-      <classHeader :is-back="true" @back="back">{{ state.currentCategory.name }}</classHeader>
-      <el-space fill wrap :fillRatio="30" direction="horizontal" class="list">
-        <div v-for="(item, i) in state.list" :key="i + 'i'" class="list__item tinix-lib-cell" draggable="false" @mousedown="dragStart($event, item)" @mousemove="mousemove" @mouseup="mouseup" @click.stop="selectItem(item)" @dragstart="dragStart($event, item)">
-          <el-image class="list__img" :src="item.thumb" fit="contain" lazy loading="lazy" />
-          <LibraryItemMenu kind="material" :item="item" @edit="openEdit" /><!-- [TINIX] -->
-        </div>
-      </el-space>
-      <div v-show="state.loading" class="loading"><i class="el-icon-loading" /> {{ $t('common.loadingMore') }}</div>
-      <div v-show="state.loadDone" :style="state.list.length <= 0 ? 'padding-top: 4rem' : ''" class="loading">Đã tải hết</div>
-    </ul>
-    <LibraryInfoDialog v-model="editState.visible" kind="material" :item="editState.item" /><!-- [TINIX] -->
+    <div v-if="showingResults" :key="session" v-infinite-scroll="load" class="asset-library__results"
+      :infinite-scroll-distance="150" :infinite-scroll-disabled="loading || done || failed">
+      <button v-if="category" type="button" class="asset-library__back" @click="selectCategory(null)">
+        <span aria-hidden="true">‹</span> {{ category.name }}
+      </button>
+      <div class="asset-library__grid">
+        <LibraryAssetCard v-for="item in items" :key="item._libraryRef?.cate + item.url" :name="assetDisplayName(item) || $t('tinix.ui.library.defaultMaterial')"
+          :thumb="item.thumb || item.url" :mask="item.type === 'mask'"
+          @start="dragStart($event, item)" @move="mousemove" @stop="mouseup" @select="selectItem(item)">
+          <LibraryItemMenu kind="material" :item="item" @edit="openEdit" />
+        </LibraryAssetCard>
+      </div>
+      <LibraryResultsStatus :loading="loading" :failed="failed" :empty="done && items.length === 0"
+        :can-clear="!!query" @retry="retry" @clear="search('')" />
+    </div>
+    <LibraryInfoDialog v-model="editState.visible" kind="material" :item="editState.item" />
   </div>
 </template>
 
 <script lang="ts" setup>
-import i18n from '@/languages'
-import { reactive, onMounted, onBeforeUnmount } from 'vue'
-import LibraryItemMenu from '@/components/business/library/LibraryItemMenu.vue' // [TINIX]
-import LibraryInfoDialog from '@/components/business/library/LibraryInfoDialog.vue' // [TINIX]
-import { LIBRARY_CHANGED } from '@/utils/tinix/library-api' // [TINIX]
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import LibraryAssetCard from '@/components/business/library/LibraryAssetCard.vue'
+import LibraryResultsStatus from '@/components/business/library/LibraryResultsStatus.vue'
+import LibraryItemMenu from '@/components/business/library/LibraryItemMenu.vue'
+import LibraryInfoDialog from '@/components/business/library/LibraryInfoDialog.vue'
+import { LIBRARY_CHANGED } from '@/utils/tinix/library-api'
+import { assetDisplayName, prepareLibraryDrag, useLibrarySearch } from '@/utils/tinix/library-search'
+import '@/components/business/library/asset-library.less'
 import api from '@/api'
-// import wImage from '../../widgets/wImage/wImage.vue'
+import DragHelper from '@/common/hooks/dragHelper'
+import { useControlStore, useCanvasStore, useWidgetStore } from '@/store'
+
 import wImageSetting from '../../widgets/wImage/wImageSetting'
 import { wSvgSetting } from '../../widgets/wSvg/wSvgSetting'
-// import wSvg from '../../widgets/wSvg/wSvg.vue'
-
 import setImageData from '@/common/methods/DesignFeatures/setImage'
-import DragHelper from '@/common/hooks/dragHelper'
-import { TGetListData } from '@/api/material'
-import { useControlStore, useCanvasStore, useWidgetStore } from '@/store'
+import type { TGetListData } from '@/api/material'
 import { storeToRefs } from 'pinia'
 
-type TProps = {
-  active?: boolean
+defineProps<{ active?: boolean }>()
+const canvasStore = useCanvasStore()
+const { dPage } = storeToRefs(canvasStore)
+const categories = ref<{ cate: string; name: string }[]>([])
+const previews = ref<TGetListData[][]>([])
+
+function tagList(list: TGetListData[], cate?: number | string) {
+  return list.map(item => ({
+    ...item,
+    _libraryRef: { kind: 'material' as const, cate: String(cate ?? item.libraryCategory), url: item.url },
+  }))
 }
 
-type TState = {
-  loading: boolean
-  loadDone: boolean
-  sub: []
-  list: TGetListData[]
-  currentType: Number
-  currentCheck: number
-  colors: string[]
-  currentCategory: TCurrentCategory | null
-  types: { cate: string, name: string }[]
-  showList: TGetListData[][]
-  searchKeyword: string
+const { category, keyword, query, items, loading, done, failed, showingResults, session, load, reset, search, selectCategory, retry } =
+  useLibrarySearch<TGetListData>(async (options) => {
+    const result = await api.material.getList({ ...options, scope: options.cate === undefined ? 'all' : undefined })
+    return { ...result, list: tagList(result.list, options.cate) }
+  })
+
+async function loadTypes() {
+  const result = await api.material.getAssetCategories('materials')
+  const types = result.list || []
+  const lists = await Promise.all(types.map(async ({ cate }) => {
+    const { list } = await api.material.getList({ cate, page: 1, pageSize: 3 })
+    return tagList(list, cate)
+  }))
+  previews.value = lists
+  categories.value = types
 }
-
-type TCurrentCategory = {
-  name: string
-  cate?: string | number
-  id?: number
-}
-
-let isDrag = false
-let startPoint = { x: 99999, y: 99999 }
-const dragHelper = new DragHelper()
-
-defineProps<TProps>()
-
-const colors = ['#f8704b', '#5b89ff', '#2cc4cc', '#a8ba73', '#f8704b']
 
 const controlStore = useControlStore()
 const widgetStore = useWidgetStore()
+const dragHelper = new DragHelper()
+let isDrag = false
+let startPoint = { x: 99999, y: 99999 }
 
-const canvasStore = useCanvasStore()
-const { dPage } = storeToRefs(canvasStore)
-const state = reactive<TState>({
-  loading: false,
-  loadDone: false,
-  sub: [],
-  list: [],
-  currentType: 2, // 2
-  currentCheck: 0,
-  colors,
-  currentCategory: null,
-  types: [],
-  showList: [],
-  searchKeyword: '',
-})
-const pageOptions = { page: 0, pageSize: 20 }
-
-// [TINIX] mỗi mục nhớ (danh mục, url) để sửa / xóa / lưu ngược đúng mục; thư viện đổi thì tải lại
-const tagList = (list: any[], cate: any) => {
-  ;(list || []).forEach((it: any) => {
-    it._libraryRef = { kind: 'material', cate: String(cate || ''), url: it.url }
-  })
-  return list || []
-}
-const editState = reactive<{ visible: boolean; item: any }>({ visible: false, item: null })
-const openEdit = (item: any) => {
+const editState = reactive<{ visible: boolean; item: TGetListData | null }>({ visible: false, item: null })
+function openEdit(item: TGetListData) {
   editState.item = item
   editState.visible = true
 }
-async function loadTypes() {
-  if (state.types.length <= 0) {
-    const categoryRes: any = await api.material.getAssetCategories('materials')
-    state.types = Array.isArray(categoryRes?.list) ? categoryRes.list : []
-    for (const iterator of state.types) {
-      const { list } = await api.material.getList({
-        cate: iterator.cate,
-      })
-      state.showList.push(tagList(list, iterator.cate))
-    }
-  }
-}
-async function reloadLibrary(e: Event) {
-  if ((e as CustomEvent).detail?.kind !== 'material') return
-  state.types = []
-  state.showList = []
-  await loadTypes()
-  if (state.currentCategory) await load(true)
+
+function reloadLibrary(event: Event) {
+  if ((event as CustomEvent).detail?.kind !== 'material') return
+  void loadTypes()
+  void reset()
 }
 onMounted(() => {
-  loadTypes()
+  void loadTypes()
   window.addEventListener(LIBRARY_CHANGED, reloadLibrary)
 })
 onBeforeUnmount(() => window.removeEventListener(LIBRARY_CHANGED, reloadLibrary))
 
-// const dragHelper = new DragHelper()
-// let isDrag = false
-// let startPoint = { x: 99999, y: 99999 }
-const mouseup = (e: MouseEvent) => {
-  e.preventDefault()
+const mouseup = (event: MouseEvent) => {
+  event.preventDefault()
   setTimeout(() => {
     isDrag = false
     startPoint = { x: 99999, y: 99999 }
   }, 10)
 }
 
-const mousemove = (e: MouseEvent) => {
-  e.preventDefault()
-  if (e.x - startPoint.x > 2 || e.y - startPoint.y > 2) {
-    isDrag = true
-  }
+const mousemove = (event: MouseEvent) => {
+  event.preventDefault()
+  if (!event.buttons) return
+  if (Math.abs(event.x - startPoint.x) > 2 || Math.abs(event.y - startPoint.y) > 2) isDrag = true
 }
 
-const load = async (init: boolean = false) => {
-  if (init) {
-    state.list = []
-    pageOptions.page = 0
-    state.loadDone = false
-  }
-  if (state.loadDone || state.loading) {
-    return
-  }
-  state.loading = true
-  pageOptions.page += 1
-  const result = await api.material.getList({
-    ...{ cate: state.currentCategory?.cate || state.currentCategory?.id, search: state.searchKeyword, ...pageOptions },
-  })
-  const list = tagList(result?.list || [], state.currentCategory?.cate || state.currentCategory?.id) // [TINIX]
-  if (init) {
-    state.list = list
-  } else {
-    state.list = state.list.concat(list)
-  }
-  const total = Number(result?.total)
-  if (list.length === 0 || (Number.isFinite(total) && state.list.length >= total) || list.length < pageOptions.pageSize) state.loadDone = true
-  setTimeout(() => {
-    state.loading = false
-  }, 100)
-}
-
-const searchChange = (_: Event) => {
-  state.currentCategory = { name: i18n.global.t('editor.panel.searchResults') }
-  load(true)
-}
-
-const selectTypes = (item: TCurrentCategory) => {
-  console.log(item)
-  state.currentCategory = item
-  load(true)
-}
-const back = () => {
-  state.currentCategory = null
-}
-
-defineExpose({
-  load,
-  searchChange,
-  selectTypes,
-  back,
-  mouseup,
-  mousemove,
-})
-
-// computed: {
-//   ...mapGetters(['dPage']),
-// }
-// ...mapActions(['addWidget']),
 async function selectItem(item: TGetListData) {
   if (isDrag) {
     return
@@ -243,7 +149,7 @@ async function selectItem(item: TGetListData) {
     return
   }
   const assetType = item.type === 'png' ? 'image' : item.type
-  const libraryRef = (item as any)._libraryRef // [TINIX] nhớ mục gốc để lưu ngược về thư viện
+  const libraryRef = item._libraryRef // [TINIX] nhớ mục gốc để lưu ngược về thư viện
   let setting = assetType === 'svg' ? JSON.parse(JSON.stringify(wSvgSetting)) : JSON.parse(JSON.stringify(wImageSetting))
   const img = await setImageData(item)
 
@@ -267,81 +173,21 @@ async function selectItem(item: TGetListData) {
     setting.isContainer = true
   }
   if (libraryRef) setting.libraryRef = libraryRef // [TINIX]
+  const name = assetDisplayName(item)
+  if (name) setting.layerName = name // [TINIX] Keep the library name in the layer panel.
   widgetStore.addWidget(setting)
   // store.dispatch('addWidget', setting)
 }
 async function dragStart(e: MouseEvent, item: TGetListData) {
+  if (e.button !== 0) return
+  isDrag = false
   startPoint = { x: e.x, y: e.y }
   const { width, height, thumb, url } = item
-  const img = await setImageData({ width, height, url: thumb || url })
+  const img = await prepareLibraryDrag(setImageData({ width, height, url: thumb || url }))
+  if (!img) return
   dragHelper.start(e, img.canvasWidth)
 
   widgetStore.setSelectItem({ data: { value: item }, type: item.type === 'png' || item.type === 'background' ? 'image' : item.type })
   // store.commit('selectItem', { data: { value: item }, type: item.type })
 }
 </script>
-
-<style lang="less" scoped>
-.wrap {
-  width: 100%;
-  height: 100%;
-}
-.tags {
-  padding: 20px 0 0 10px;
-  &__item {
-    margin: 0 8px 8px 0;
-  }
-}
-
-.infinite-list {
-  height: 100%;
-  padding-bottom: 150px;
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* IE 10+ */
-}
-.infinite-list::-webkit-scrollbar {
-  display: none; /* Chrome Safari */
-}
-.list {
-  width: 100%;
-  padding: 3.1rem 0 0 1rem;
-  gap: 0px !important;
-  &__item {
-    overflow: hidden;
-    background: #f8fafc;
-    margin-bottom: 8px;
-    margin-right: 8px;
-  }
-  &__img {
-    cursor: grab;
-    width: 142px;
-    height: 142px;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  &__img-thumb {
-    cursor: grab;
-    width: 90px;
-    height: 90px;
-    background: #f8fafc;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  &__img:hover,
-  &__img-thumb:hover {
-    background: rgba(0, 0, 0, 0.05);
-  }
-}
-.list-wrap {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 1.8rem;
-}
-
-.loading {
-  padding-top: 1rem;
-  text-align: center;
-  font-size: 14px;
-  color: #999;
-}
-</style>

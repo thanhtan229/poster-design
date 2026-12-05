@@ -18,6 +18,7 @@ const Database = require('better-sqlite3')
 import bootstrapDatabase from './bootstrap'
 import { migrateTinix } from '../tinix/db/migrate' // [TINIX]
 import { migrateCanvasSizes } from '../tinix/canvasSizes'
+import { normalizeAssetQuery } from '../tinix/assetLibrary' // [TINIX]
 
 let instance: any = null
 
@@ -36,6 +37,7 @@ export function initDB(): void {
     fs.mkdirSync(dbDir, { recursive: true })
   }
   instance = new Database(path.join(dbDir, 'poster.db'))
+  instance.function('tinix_asset_query', { deterministic: true }, normalizeAssetQuery) // [TINIX]
   instance.pragma('journal_mode = WAL')
   createTables(instance)
   bootstrapDatabase(instance)

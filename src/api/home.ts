@@ -109,6 +109,7 @@ export type TGetCompListResult = {
   width: number
   name?: string
   cate?: string
+  textEditability?: 'editable' | 'fixed' | 'partial' | 'unknown' // [TINIX]
 }
 
 type getCompListReturn = TPageRequestResult<TGetCompListResult[]>

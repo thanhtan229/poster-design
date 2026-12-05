@@ -195,20 +195,71 @@ module.exports = async function (context) {
   assert.equal(await page.$('[data-action-feedback]'), null, 'Switching pages invalidates feedback')
   await page.evaluate(() => { testCanvas.dCurrentPage = 0 })
   await reset()
-  await layerMenu()
-  await command('Ẩn tất cả')
-  await page.hover('[data-action-feedback]')
-  await pause(8500)
-  assert(await page.$('[data-feedback-undo]'), 'Hover keeps the undo action available')
-  await page.mouse.move(10, 10)
-  await page.click('[data-feedback-close]')
-  assert.equal(await page.$('[data-action-feedback]'), null, 'Dismiss closes the notification without undoing')
-  assert.equal(await page.evaluate(() => testStore.dWidgets.filter(w => w.hidden).length), 4)
-  await layerMenu('a')
-  await command('Hiện tất cả')
-  await page.mouse.move(10, 10)
-  await pause(8300)
-  assert.equal(await page.$('[data-action-feedback]'), null, 'Notifications expire automatically')
+  // [TINIX] Keep the UI's short timers on real time and advance feedback expiry in the page.
+  const clock = await page.evaluateHandle(() => {
+    const realSetTimeout = window.setTimeout
+    const realClearTimeout = window.clearTimeout
+    const feedbackDelay = 8000
+    const pending = new Map()
+    let now = 0
+    let nextId = -1
+
+    window.setTimeout = (callback, delay, ...args) => {
+      if (delay !== feedbackDelay || typeof callback !== 'function') {
+        return realSetTimeout(callback, delay, ...args)
+      }
+      const id = nextId--
+      pending.set(id, { due: now + delay, callback, args })
+      return id
+    }
+    window.clearTimeout = id => {
+      if (id >= 0) realClearTimeout(id)
+      else pending.delete(id)
+    }
+
+    return {
+      async advance(ms) {
+        const end = now + ms
+        // IDs are allocated in scheduling order and every mocked timer has the same delay.
+        for (const [id, timer] of pending) {
+          if (timer.due > end) break
+          now = timer.due
+          pending.delete(id)
+          await timer.callback(...timer.args)
+        }
+        now = end
+      },
+      restore() {
+        window.setTimeout = realSetTimeout
+        window.clearTimeout = realClearTimeout
+      },
+    }
+  })
+  try {
+    await layerMenu()
+    await command('Ẩn tất cả')
+    await page.hover('[data-action-feedback]')
+    await clock.evaluate(clock => clock.advance(8500))
+    assert(await page.$('[data-feedback-undo]'), 'Hover keeps the undo action available')
+    await page.mouse.move(10, 10)
+    await page.click('[data-feedback-close]')
+    assert.equal(await page.$('[data-action-feedback]'), null, 'Dismiss closes the notification without undoing')
+    assert.equal(await page.evaluate(() => testStore.dWidgets.filter(w => w.hidden).length), 4)
+    await layerMenu('a')
+    await command('Hiện tất cả')
+    await page.mouse.move(10, 10)
+    assert(await page.$('[data-feedback-undo]'), 'The new notification is visible before expiry')
+    await clock.evaluate(clock => clock.advance(7999))
+    assert(await page.$('[data-feedback-undo]'), 'The undo action stays available until the timeout')
+    await clock.evaluate(clock => clock.advance(1))
+    assert.equal(await page.$('[data-action-feedback]'), null, 'Notifications expire automatically')
+  } finally {
+    try {
+      await clock.evaluate(clock => clock.restore())
+    } finally {
+      await clock.dispose()
+    }
+  }
   await layerMenu()
   await command('Xóa tất cả')
   await page.screenshot({ path: '.runtime/action-feedback.png' })
