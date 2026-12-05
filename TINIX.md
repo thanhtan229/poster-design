@@ -846,3 +846,18 @@ Sau khi thêm font thành công trong Quản lý font, thông báo gợi ý lệ
 - [TINIX] Sau khi mở hộp thoại Xuất, F02 chờ nhóm định dạng đã hiện và có lựa chọn. Nếu thiếu “Bộ tờ in cắt dán”, bước `check-print-bundle-format` ghi `PRINT_BUNDLE_FORMAT_MISSING`, các định dạng đang có, và `timedOut: false`. Hết thời gian chờ danh sách và hết thời gian chờ khi bấm định dạng đã có vẫn được ghi ở các bước riêng.
 - [TINIX] `node --test scripts/tinix-selftest/frame-photo-formats.test.cjs` chạy hai ca Chromium nhanh với danh sách định dạng giả lập. Hai ca dùng cùng hàm kiểm và ghi kết quả của F02. Ca có định dạng chờ danh sách sẵn sàng rồi kiểm mở và đóng hộp thoại in. Ca thiếu định dạng kiểm mã lỗi, danh sách hiện có và cờ hết hạn. Lệnh không cần mở TinixPoster hay đọc catalog.
 - [TINIX] Bộ kiểm trước phát hành `npm run tinix:test` chạy cả hai ca nhanh F02 trong nhóm **F02: danh sách định dạng xuất in**. Workflow TinixPoster CI dùng cùng lệnh. Nếu một ca thất bại, nhóm F02 và toàn bộ lệnh báo lỗi.
+
+### Deploy frontend local và kiểm nhập Material v2
+
+[TINIX] Khi service TinixPoster đang phục vụ frontend ở `127.0.0.1:7001`, chạy tại thư mục gốc repo bằng PowerShell.
+
+```powershell
+$env:VITE_ENABLE_MATERIAL_V2 = 'true'
+npm run tinix:deploy-frontend
+```
+
+Lệnh build vào thư mục tạm, chép asset trước rồi thay `dist/index.html`. Mỗi lượt deploy ghi mã riêng trong HTML, kể cả khi nội dung build trùng bản trước. Dùng `-- --dist <thư-mục-thử>` để thử xuất sang thư mục khác. Khi service chạy mã có trình theo dõi, mỗi hash frontend mới kích hoạt một lượt kiểm, với `buildSha256` trong báo cáo khớp `deployedSha256` của lệnh deploy.
+
+Đặt đúng ZIP kiểm thử tại `.runtime/frame-photo-fixtures/locked-material.zip`. SHA-256 đã xác thực là `07564ff1a487e9a9d04186c8464e23f8610b132f2abdb8cf56fefabe4ccd31ec`. Nếu chưa có fixture local, lượt tự động ghi `BO_QUA` cho Material v2; F02 vẫn chạy. Lệnh thủ công `node scripts/tinix-selftest/frame-photo-live.cjs --material-v2` yêu cầu ZIP hợp lệ.
+
+Báo cáo tự động nằm ở `.runtime/frame-photo-7001-auto/latest.json` và thư mục `material-v2-history/` bên cạnh. `materialV2.importDurationMs` đo từ lúc chọn ZIP đến khi canvas tải xong; mỗi báo cáo ghi SHA ZIP, SHA frontend và kết quả đối chiếu catalog. Trình kiểm dùng phiên trình duyệt riêng và chặn yêu cầu ghi.
