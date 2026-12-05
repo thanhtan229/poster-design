@@ -873,3 +873,16 @@ Báo cáo tự động nằm ở `.runtime/frame-photo-7001-auto/latest.json` v�
 
 - [TINIX] Khi bản A9 có marker `active`, launcher đọc `preflight-last.json`, kiểm đường dẫn và phiên bản Node rồi gọi ts-node trực tiếp bằng executable đó. Bản phát hành được giữ nguyên qua lần khởi động lại. Báo cáo preflight thiếu hoặc Node đổi phiên bản thì dừng khởi động A9.
 - [TINIX] Launcher mở watcher riêng cho bản A9 đã ghim. Watcher dùng bộ kiểm F02/Material v2 ở chế độ chỉ đọc và lưu báo cáo. Nó không quyết định phát hành, thay frontend hoặc ghi catalog. Launcher giữ đường khởi động hiện có cho checkout không ghim A9.
+
+### Kiểm bundle Chromium khi nhập GUI A9
+
+[TINIX] `scripts/tinix-a9-gui-check.mjs` kiểm ZIP A9 qua nút nhập v2, Save/Reopen và Draw. Bộ kiểm phát hiện URL script entry và importer từ phản hồi Chromium. Với mỗi script, SHA-256 của Chromium, phản hồi HTTP mới và tệp trong `dist` phải trùng. Index đang phục vụ cũng phải khớp tệp release trước và sau lượt kiểm.
+
+```powershell
+node scripts/tinix-a9-gui-check.mjs --app http://127.0.0.1:7033 `
+  --release $releaseRoot --out $qaOutput --archive $a9Zip `
+  --approved-draw $approvedDraw --review-lock $reviewLock `
+  --baseline $lockReceipt --db $protectedCatalogDb
+```
+
+[TINIX] `--release` trỏ tới gốc bản đang phục vụ, có `dist/index.html`. Biên nhận `--baseline` chứa `locks.zip`, `locks.draw`, `locks.reviewLock` và `catalog81` với `version`, `layoutSha256`, `rowSha256`. Catalog được mở chỉ đọc. Mỗi lượt tạo thư mục kết quả riêng dưới `--out`; nên đặt tại `.runtime/` vì bản Save/Reopen và Draw có thể chứa ảnh riêng tư.
