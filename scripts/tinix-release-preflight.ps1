@@ -1,0 +1,20 @@
+param(
+  [Parameter(Mandatory)][string]$ReleaseRoot,
+  [Parameter(Mandatory)][string]$IndexSha256,
+  [int]$Port = 17207,
+  [string]$NodePath
+)
+
+$ErrorActionPreference = 'Stop'
+if (!$NodePath) {
+  $NodePath = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+}
+if (![IO.Path]::IsPathFullyQualified($NodePath) -or !(Test-Path -LiteralPath $NodePath -PathType Leaf)) {
+  throw 'Provide one absolute executable path for Node.'
+}
+$runner = Join-Path $PSScriptRoot 'tinix-release-preflight.mjs'
+$report = & $NodePath $runner --node $NodePath --release $ReleaseRoot --port $Port --index-sha256 $IndexSha256
+if ($LASTEXITCODE -ne 0) { throw "Release preflight failed (exit $LASTEXITCODE)." }
+$result = $report | ConvertFrom-Json
+if ($result.status -ne 'PASS') { throw 'Release preflight did not return a passing report.' }
+$result

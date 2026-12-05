@@ -861,3 +861,10 @@ Lệnh build vào thư mục tạm, chép asset trước rồi thay `dist/index.
 Đặt đúng ZIP kiểm thử tại `.runtime/frame-photo-fixtures/locked-material.zip`. SHA-256 đã xác thực là `07564ff1a487e9a9d04186c8464e23f8610b132f2abdb8cf56fefabe4ccd31ec`. Nếu chưa có fixture local, lượt tự động ghi `BO_QUA` cho Material v2; F02 vẫn chạy. Lệnh thủ công `node scripts/tinix-selftest/frame-photo-live.cjs --material-v2` yêu cầu ZIP hợp lệ.
 
 Báo cáo tự động nằm ở `.runtime/frame-photo-7001-auto/latest.json` và thư mục `material-v2-history/` bên cạnh. `materialV2.importDurationMs` đo từ lúc chọn ZIP đến khi canvas tải xong; mỗi báo cáo ghi SHA ZIP, SHA frontend và kết quả đối chiếu catalog. Trình kiểm dùng phiên trình duyệt riêng và chặn yêu cầu ghi.
+
+## Preflight trước khi chuyển cổng production
+
+- [TINIX] `scripts/tinix-release-preflight.ps1` chọn một đường dẫn Node tuyệt đối. Lệnh kiểm tiến trình đang chạy và tiến trình con cùng trả đúng executable; đồng thời xác minh SHA index trên service thử localhost với DB và static tạm.
+- [TINIX] `scripts/tinix-release-requests.mjs` dùng chung phép phân loại với bộ kiểm trình duyệt khi phát hành A9. Chỉ POST rỗng đến đúng endpoint warmup cùng origin được phân loại là thao tác trong bộ nhớ. Preflight yêu cầu HTTP 204 và kiểm SHA của mọi tệp DB/static trước và sau.
+- [TINIX] Quy trình A9 cục bộ gọi preflight trước khi dừng listener production. Chạy `activate.ps1 -PreflightOnly` trong thư mục bàn giao cục bộ để chỉ kiểm candidate, hoặc gọi script PowerShell trong repo với `-ReleaseRoot`, `-IndexSha256` và `-Port`. Kết quả khác PASS chặn bước chuyển cổng.
+- [TINIX] Báo cáo preflight ghi `timingsMs.backendStartup` từ lúc gọi tiến trình backend đến khi service báo đã lắng nghe, và `timingsMs.rendererWarmup` từ lúc gửi POST đến khi đọc xong phản hồi HTTP 204. Hai số đo dùng đồng hồ đơn điệu và không gồm bước đối chiếu SHA.
