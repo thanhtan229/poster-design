@@ -65,6 +65,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Verify Material v2 importer SHA before activation
+        shell: pwsh
+        run: ./scripts/tinix-release-material-v2-review05.test.ps1
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
