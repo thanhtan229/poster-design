@@ -130,7 +130,7 @@ async function preflight({ release, node, port, 'index-sha256': indexSha256, 'ma
       ? await (await import('./lib/material-v2-font-preflight.mjs')).checkMaterialV2Fonts({ fixture, origin, service, cwd })
       : undefined
     return {
-      status: 'PASS', node: selected, origin, indexSha256,
+      status: materialV2Typography?.status ?? 'PASS', node: selected, origin, indexSha256,
       warmupStatus: rendererWarmup.status, timingsMs: { backendStartup: backendStartupMs, rendererWarmup: rendererWarmup.durationMs },
       persistentFilesUnchanged: true, forbiddenRequestsExcluded: 5,
       materialV2Typography,
@@ -157,7 +157,9 @@ try {
     release: { type: 'string' }, node: { type: 'string' }, port: { type: 'string' }, 'index-sha256': { type: 'string' },
     'material-v2-review-root': { type: 'string' },
   } })
-  console.log(JSON.stringify(await preflight(values)))
+  const report = await preflight(values)
+  console.log(JSON.stringify(report))
+  if (report.status !== 'PASS') process.exitCode = 1
 } catch (error) {
   console.error('Release preflight: ' + error.message)
   process.exitCode = 1

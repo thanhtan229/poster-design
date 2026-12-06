@@ -18,6 +18,16 @@ const regions = {
   D04: { left: 795, top: 530, width: 445, height: 180 },
 }
 const threshold = 20
+const approvedPixelLimits = { D01: 12500, D04: 4100 }
+
+export function evaluateMaterialV2Typography(measurements) {
+  const regions = Object.fromEntries(Object.entries(approvedPixelLimits).map(([id, limit]) => {
+    const region = measurements[id]
+    assert(Number.isSafeInteger(region?.above20) && region.above20 >= 0, 'Invalid pixel count for ' + id)
+    return [id, { ...region, maxAllowedAbove20: limit, status: region.above20 > limit ? 'FAIL' : 'PASS' }]
+  }))
+  return { status: Object.values(regions).some(region => region.status === 'FAIL') ? 'FAIL' : 'PASS', regions }
+}
 
 async function get(origin, route) {
   assert(route.startsWith('/') && !route.startsWith('//'))
@@ -158,12 +168,11 @@ export async function checkMaterialV2Fonts({ fixture, origin, service, cwd }) {
     results[id] = { box, pixels: box.width * box.height, above20, maeRgb: total / expected.length, maxChannel }
   }
   return {
-    status: Object.values(results).some(region => region.above20 > 0) ? 'REVIEW_REQUIRED' : 'PASS',
+    ...evaluateMaterialV2Typography(results),
     zipSha256, ownerDrawSha256, drawSha256: sha(draw), scalePercent: 100, threshold,
     catalog78: { before: catalogBefore, after: catalogAfter },
     fontProfiles: productionRows.map(row => ({
       family: row.value, fontSha256: row.sha256, profileSha256: sha(row.technical), axes: row.profile.axes,
     })),
-    regions: results,
   }
 }

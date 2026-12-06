@@ -19,7 +19,9 @@ if ($MaterialV2ReviewRoot) {
   $argsForPreflight += @('--material-v2-review-root', $MaterialV2ReviewRoot)
 }
 $report = & $NodePath $runner @argsForPreflight
-if ($LASTEXITCODE -ne 0) { throw "Release preflight failed (exit $LASTEXITCODE)." }
+if ($LASTEXITCODE -ne 0) {
+  throw "Release preflight failed (exit $LASTEXITCODE). $report"
+}
 $result = $report | ConvertFrom-Json
 if ($result.status -ne 'PASS') { throw 'Release preflight did not return a passing report.' }
 $result
