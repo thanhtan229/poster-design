@@ -869,6 +869,12 @@ Báo cáo tự động nằm ở `.runtime/frame-photo-7001-auto/latest.json` v�
 - [TINIX] Quy trình A9 cục bộ gọi preflight trước khi dừng listener production. Chạy `activate.ps1 -PreflightOnly` trong thư mục bàn giao cục bộ để chỉ kiểm candidate, hoặc gọi script PowerShell trong repo với `-ReleaseRoot`, `-IndexSha256` và `-Port`. Kết quả khác PASS chặn bước chuyển cổng.
 - [TINIX] Báo cáo preflight ghi `timingsMs.backendStartup` từ lúc gọi tiến trình backend đến khi service báo đã lắng nghe, và `timingsMs.rendererWarmup` từ lúc gửi POST đến khi đọc xong phản hồi HTTP 204. Hai số đo dùng đồng hồ đơn điệu và không gồm bước đối chiếu SHA.
 
+### Preflight font Material v2 cho Bản 05
+
+- [TINIX] Khi kiểm release Material v2 của Bản 05, thêm `-MaterialV2ReviewRoot <gốc dự án STILL-HERE-001>` vào `scripts/tinix-release-preflight.ps1`. Bản build cần bật `VITE_ENABLE_MATERIAL_V2=true`. Gốc dự án chứa ZIP trong `MATERIAL-V2-WINDOWS-QA-02` và Draw Owner trong `POLAROID-VI-REVIEW-05`. Hai tệp được ràng buộc bằng SHA-256.
+- [TINIX] Bài kiểm đọc ba hồ sơ font từ API production và xác nhận tệp font theo SHA. Backend cô lập phải trả lại hồ sơ giống hệt qua API trước khi Chromium nhập ZIP và render Draw 1×. Dữ liệu font thử chỉ nằm trong thư mục tạm của preflight.
+- [TINIX] Xem `materialV2Typography.regions.D01` và `D04` trong JSON. Mỗi vùng ghi số pixel có ít nhất một kênh RGB lệch trên 20 mức, MAE RGB thang 0–255 và lệch kênh lớn nhất. `materialV2Typography.status=REVIEW_REQUIRED` thông báo sai khác hình ảnh cho người duyệt. Lỗi thiếu hoặc lệch hồ sơ, SHA, nhập ZIP hay Draw làm preflight thất bại. Preflight chung vẫn chạy được khi không chọn bài kiểm Bản 05.
+
 ### Khởi động A9 bằng Node đã qua preflight
 
 - [TINIX] Khi bản A9 có marker `active`, launcher đọc `preflight-last.json`, kiểm đường dẫn và phiên bản Node rồi gọi ts-node trực tiếp bằng executable đó. Bản phát hành được giữ nguyên qua lần khởi động lại. Báo cáo preflight thiếu hoặc Node đổi phiên bản thì dừng khởi động A9.

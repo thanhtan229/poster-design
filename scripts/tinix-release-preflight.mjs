@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createServer } from 'node:net'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -60,7 +61,7 @@ async function warmup(origin) {
   return { status: response.status, durationMs: Math.round(performance.now() - startedAt) }
 }
 
-async function preflight({ release, node, port, 'index-sha256': indexSha256 }) {
+async function preflight({ release, node, port, 'index-sha256': indexSha256, 'material-v2-review-root': fixture }) {
   const selected = validateNode(node)
   assert(release && path.isAbsolute(release), 'An absolute --release path is required')
   assert(/^[0-9a-f]{64}$/.test(indexSha256 ?? ''), 'An approved --index-sha256 is required')
@@ -68,6 +69,7 @@ async function preflight({ release, node, port, 'index-sha256': indexSha256 }) {
   assert(Number.isInteger(portNumber) && portNumber >= 1024 && portNumber <= 65535 && portNumber !== 7001,
     'Choose an isolated port other than production 7001')
   const origin = 'http://127.0.0.1:' + portNumber
+  assert(!fixture || path.isAbsolute(fixture), 'Use an absolute Material v2 review root')
   const dist = path.join(release, 'dist')
   const indexBytes = readFileSync(path.join(dist, 'index.html'))
   assert.equal(sha(indexBytes), indexSha256, 'Staged index differs from the approved build')
@@ -76,13 +78,22 @@ async function preflight({ release, node, port, 'index-sha256': indexSha256 }) {
   const server = path.join(service, 'src/main.ts')
   assert(existsSync(tsNode) && existsSync(server), 'Staged backend or its dependencies are missing')
 
+  // Probe only fresh ports. The optional browser test must never reach another service.
+  await new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(portNumber, '127.0.0.1', () => probe.close(resolve))
+  })
   // The release contributes code and build bytes. Every writable service path starts empty.
   const tempRoot = realpathSync(tmpdir())
   const scratch = mkdtempSync(path.join(tempRoot, 'tinix-release-preflight-'))
   const cwd = path.join(scratch, 'service')
   for (const folder of ['data', 'static']) mkdirSync(path.join(cwd, folder), { recursive: true })
-  mkdirSync(path.join(scratch, 'dist'))
-  writeFileSync(path.join(scratch, 'dist', 'index.html'), indexBytes)
+  if (fixture) cpSync(dist, path.join(scratch, 'dist'), { recursive: true })
+  else {
+    mkdirSync(path.join(scratch, 'dist'))
+    writeFileSync(path.join(scratch, 'dist', 'index.html'), indexBytes)
+  }
   const backendStartedAt = performance.now()
   const child = spawn(selected.executable, ['--require', tsNode, server, '--serve-dist'], {
     cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
@@ -115,10 +126,14 @@ async function preflight({ release, node, port, 'index-sha256': indexSha256 }) {
     assert(Object.keys(before).some(file => file === path.join('data', 'poster.db')), 'Isolated database did not initialize')
     const rendererWarmup = await warmup(origin)
     assert.deepEqual(snapshot(cwd), before, 'Warmup changed persistent files in the isolated runtime')
+    const materialV2Typography = fixture
+      ? await (await import('./lib/material-v2-font-preflight.mjs')).checkMaterialV2Fonts({ fixture, origin, service, cwd })
+      : undefined
     return {
       status: 'PASS', node: selected, origin, indexSha256,
       warmupStatus: rendererWarmup.status, timingsMs: { backendStartup: backendStartupMs, rendererWarmup: rendererWarmup.durationMs },
       persistentFilesUnchanged: true, forbiddenRequestsExcluded: 5,
+      materialV2Typography,
     }
   } finally {
     if (child.pid && child.exitCode === null) {
@@ -140,6 +155,7 @@ async function preflight({ release, node, port, 'index-sha256': indexSha256 }) {
 try {
   const { values } = parseArgs({ options: {
     release: { type: 'string' }, node: { type: 'string' }, port: { type: 'string' }, 'index-sha256': { type: 'string' },
+    'material-v2-review-root': { type: 'string' },
   } })
   console.log(JSON.stringify(await preflight(values)))
 } catch (error) {
