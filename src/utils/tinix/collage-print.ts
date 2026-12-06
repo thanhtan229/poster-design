@@ -1,17 +1,24 @@
 /** Pure production planner shared by editor and server. Coordinates remain document pixels. */
-export type PrintUnit={id:string;name:string;raised:boolean;cutOuterOnly?:boolean;ids:string[];bounds:{x:number;y:number;width:number;height:number}}
+export type PrintUnit={id:string;name:string;raised:boolean;cutOuterOnly?:boolean;previewOnly?:boolean;ids:string[];bounds:{x:number;y:number;width:number;height:number}}
 // Giới hạn xuất: khớp MAX_SIDE_PX / MAX_PIXELS ở src/utils/tinix/units.ts. Không import units.ts vì file này dùng chung với server (units.ts kéo theo vue).
 const MAX_SIDE=12000
 const MAX_PIXELS=100000000
 const clone=(v:any)=>JSON.parse(JSON.stringify(v))
-// [TINIX] Preview-only shadows and their descendants belong only to the finished Draw.
-export function productionPrintLayers<T extends {uuid:string; parent?:string; printPreviewOnly?:boolean}>(layers: readonly T[]): T[] {
+// [TINIX] Local design ZIPs preserve either collage marker in the page data.
+export function canExportCollagePrint(page: { collage?: unknown; materialArchiveCollage?: true }): boolean {
+ return Boolean(page.collage) || page.materialArchiveCollage === true
+}
+
+type PrintTreeLayer = { uuid: string; parent?: string; printPreviewOnly?: true }
+
+// [TINIX] Exclude the entire subtree even when descendants precede their parent in layer order.
+export function previewOnlyIds(layers: readonly PrintTreeLayer[]): Set<string> {
  const excluded = new Set<string>()
  const children = new Map<string, string[]>()
  const pending: string[] = []
  for (const layer of layers) {
   if (layer.printPreviewOnly === true) pending.push(layer.uuid)
-  if (layer.parent) {
+  if (layer.parent && layer.parent !== '-1') {
    const siblings = children.get(layer.parent) || []
    siblings.push(layer.uuid)
    children.set(layer.parent, siblings)
@@ -23,10 +30,22 @@ export function productionPrintLayers<T extends {uuid:string; parent?:string; pr
   excluded.add(id)
   pending.push(...(children.get(id) || []))
  }
- return layers.filter(layer => !excluded.has(layer.uuid))
+ return excluded
 }
 
-export function printUnits(source:any[]):PrintUnit[]{
+export function productionPrintLayers<T extends PrintTreeLayer>(layers: readonly T[]): T[] {
+ const excluded=previewOnlyIds(layers)
+ return layers.filter(layer=>!excluded.has(layer.uuid))
+}
+
+// [TINIX] Keep preview-only layers editable without allowing them to affect the physical print units.
+export function printDialogUnits(layers:any[]):PrintUnit[]{
+ const excluded=previewOnlyIds(layers)
+ const previews=layers.filter(layer=>excluded.has(layer.uuid)).map(layer=>({...layer,printPreviewOnly:undefined}))
+ return [...printUnits(layers,true),...printUnits(previews,true).map(unit=>({...unit,id:'preview:'+unit.id,previewOnly:true}))]
+}
+
+export function printUnits(source:any[], reserveFontOverhang = false):PrintUnit[]{
  const layers=productionPrintLayers(source)
  const all=new Map(layers.map(w=>[String(w.uuid),w]))
  const visible=layers.filter(layer=>{let w=layer;const seen=new Set();while(w&&!seen.has(w.uuid)){if(w.hidden)return false;seen.add(w.uuid);w=all.get(String(w.parent))}return true}); const byId=new Map(visible.map(w=>[String(w.uuid),w]))
@@ -42,12 +61,18 @@ export function printUnits(source:any[]):PrintUnit[]{
    const inset=w.isContainer?0:Math.max(0,Number(w.printInset)||0); const width=Math.max(1,(Number(w.width)||0)-2*inset); const height=Math.max(1,(Number(w.height)||0)-2*inset); const angle=(parseFloat(String(w.rotate||w.degree||0))||0)*Math.PI/180
    // Groups render around top-left; individual images render around their centre.
    const ox=w.isContainer?0:width/2; const oy=w.isContainer?0:height/2; const c=Math.cos(angle); const s=Math.sin(angle)
-   const corners=[[0,0],[width,0],[0,height],[width,height]].map(([px,py])=>({x:Number(w.left)+inset+ox+(px-ox)*c-(py-oy)*s,y:Number(w.top)+inset+oy+(px-ox)*s+(py-oy)*c}))
+   // [TINIX] Reserve the allowed font overhang in local coordinates before rotation.
+   // Keep the authored box and rotation pivot for the actual render.
+   const fontPadding=reserveFontOverhang&&w.type==='w-text'&&(!w.writingMode||w.writingMode==='horizontal-tb')
+    ? Math.ceil((Number(w.fontSize)||0)/4) : 0
+   const paddedHeight=height+fontPadding
+   const corners=[[0,0],[width,0],[0,paddedHeight],[width,paddedHeight]].map(([px,py])=>({x:Number(w.left)+inset+ox+(px-ox)*c-(py-oy)*s,y:Number(w.top)+inset+oy+(px-ox)*s+(py-oy)*c}))
    // Leave room for visible shadows as well as the cut contour.
    const padding=Math.max(0,...members.map(v=>Number(v.effects?.shadow)||0))*2
    x=Math.min(x,...corners.map(p=>p.x-padding));y=Math.min(y,...corners.map(p=>p.y-padding));right=Math.max(right,...corners.map(p=>p.x+padding));bottom=Math.max(bottom,...corners.map(p=>p.y+padding))
   }
-  const raised=primary.printRole?primary.printRole==='raised':members.some(w=>w.cutoutEdit||String(w.name).includes('cắt nổi'))
+  // [TINIX] The legacy Material background uses this reserved ID without a print role.
+  const raised=primary.printRole ? primary.printRole==='raised' : primary.uuid!=='background'
   // [TINIX] The same cut mode follows the unit from the editor to the final SVG.
   units.push({id,name:primary.printName||primary.name||'Cụm ảnh',raised,cutOuterOnly:roots.some(root=>root.cutOuterOnly===true)||undefined,
    ids:members.map(w=>String(w.uuid)),bounds:{x,y,width:right-x,height:bottom-y}})
@@ -86,8 +111,42 @@ function markLayers(width:number,height:number,dpi:number){
    sliceData:{ratio:0,left:0},fit:'fill',slot:false,printRole:'raised',degree:0,templateRole:'fixed',cropX:50,cropY:50,effects:{}}
  })
 }
+// [TINIX] The dialog and packer use the same production units and whole-pixel sizes.
+function cutPrintItems(page: { materialArchiveCollage?: true }, layers: any[]) {
+ const cutLayers=productionPrintLayers(layers).map(layer=>{
+  const copy={...layer}
+  if(copy.effects) copy.effects={...copy.effects,border:0,shadow:0}
+  delete copy.cutoutBorderUrl
+  return copy
+ })
+ const items=printUnits(cutLayers,page.materialArchiveCollage===true).filter(unit=>unit.raised).map(unit=>{
+  const width=Math.ceil(unit.bounds.width)
+  const height=Math.ceil(unit.bounds.height)
+  if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)throw new Error('Cụm có kích thước không hợp lệ: '+unit.name)
+  return {unit,width,height}
+ })
+ return {cutLayers,items}
+}
+
+// [TINIX] Find the most restrictive piece on either axis, regardless of area.
+export function printMarginLimit(page: { width: number; height: number; dpi?: number; materialArchiveCollage?: true }, layers: any[]) {
+ const {items}=cutPrintItems(page,layers)
+ const width=Math.round(Number(page.width))
+ const height=Math.round(Number(page.height))
+ const dpi=Number(page.dpi)||300
+ if(!items.length||!(width>0&&height>0&&dpi>=36&&dpi<=1200))return
+ const room=(item:typeof items[number])=>Math.floor(Math.min(width-item.width,height-item.height)/2)
+ const limiting=items.reduce((best,item)=>room(item)<room(best)?item:best)
+ const maxPixels=room(limiting)
+ const fits=(marginMm:number)=>Number.isFinite(marginMm)&&marginMm>=0&&Math.ceil(marginMm*dpi/25.4)<=maxPixels
+ let hundredths=Math.floor(maxPixels*2540/dpi)
+ // The displayed value must remain selectable even at a floating-point boundary.
+ if(maxPixels>=0&&!fits(hundredths/100))hundredths--
+ return {name:limiting.unit.name,maxMm:hundredths/100,fits}
+}
+
 export function planCollagePrint(layout:any,options:PrintOptions,previous?:PrintPacking){
- const page=layout.global; const layers=Array.isArray(layout.layers)?productionPrintLayers<any>(layout.layers):layout.layers // [TINIX]
+ const page=layout.global; const layers=layout.layers
  if(!page||!Array.isArray(layers)||!Number.isFinite(Number(page.width))||!Number.isFinite(Number(page.height)))throw new Error('Thiết kế không hợp lệ')
  const dpi=Number(page.dpi)||300
  if(page.width<1||page.height<1||page.width>MAX_SIDE||page.height>MAX_SIDE||page.width*page.height>MAX_PIXELS)throw new Error('Kích thước thành phẩm vượt giới hạn xuất')
@@ -97,22 +156,14 @@ export function planCollagePrint(layout:any,options:PrintOptions,previous?:Print
  const px=(mm:number)=>mm*dpi/25.4; const W=Math.round(Number(page.width)); const H=Math.round(Number(page.height)); const margin=Math.ceil(px(options.marginMm)); const gap=Math.ceil(px(options.gapMm))
  const profile=JSON.stringify([W,H,dpi,margin,gap,!!options.marks])
  if(W>MAX_SIDE||H>MAX_SIDE||W*H>MAX_PIXELS||W-2*margin<=0||H-2*margin<=0)throw new Error('Khổ giấy/lề vượt giới hạn xuất ảnh')
- const units=printUnits(layers); const raisedIds=new Set(units.filter(u=>u.raised).flatMap(u=>u.ids))
- // Cut sheets are production artwork: omit synthetic outlines and cast shadows.
- // Work on copies so saved designs and approved/final artwork stay intact.
- const cutLayers=clone(layers)
- for(const w of cutLayers){
-  if(w.effects)w.effects={...w.effects,border:0,shadow:0}
-  delete w.cutoutBorderUrl
- }
- const raised=printUnits(cutLayers).filter(u=>u.raised)
- const base=clone({...layout,layers:layers.filter((w:any)=>!raisedIds.has(String(w.uuid)))}) // [TINIX]
+ const production=productionPrintLayers(layers) // [TINIX]
+ const units=printUnits(production); const raisedIds=new Set(units.filter(u=>u.raised).flatMap(u=>u.ids))
+ const {cutLayers,items}=cutPrintItems(page,production) // [TINIX]
+ const base=clone({...layout,layers:production.filter((w:any)=>!raisedIds.has(String(w.uuid)))})
  // Reserve gap to the right/bottom of each rectangle, including at free-space splits.
- const items=raised.map(unit=>{const width=Math.ceil(unit.bounds.width); const height=Math.ceil(unit.bounds.height)
-  if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)throw new Error('Cụm có kích thước không hợp lệ: '+unit.name)
+ for(const {unit,width,height} of items){
   if(width>W-2*margin||height>H-2*margin)throw new Error(`“${unit.name}” không vừa khổ giấy. Hãy giảm lề hoặc điều chỉnh cụm trong thiết kế; tờ cắt luôn cùng khổ thành phẩm và không tự thu nhỏ.`)
-  return {unit,width,height}
- })
+ }
  type Rect={x:number;y:number;w:number;h:number}
  type Placed=typeof items[number]&{x:number;y:number;sheet:number}
  function pack(sorted:typeof items,mode:number,locked:Placed[]=[]){

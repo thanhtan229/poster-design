@@ -202,7 +202,10 @@ export const saveScreenshot = async (url: string, { path, width, height, thumbPa
               if (!text.getClientRects().length) continue
               const flow = text.querySelector<HTMLElement>(':scope > .edit-text:not(.effect-text)')
               const style = getComputedStyle(text)
-              let extentY = text.scrollHeight
+              // [TINIX] Preserve the production allowance for plain text with tight leading.
+              const tightLeading = flow && !text.querySelector('.effect-text') &&
+                style.writingMode === 'horizontal-tb' && parseFloat(style.lineHeight) < parseFloat(style.fontSize)
+              let extentY = tightLeading && flow ? flow.offsetHeight : text.scrollHeight
               if (allowFontOverhang && flow && style.writingMode === 'horizontal-tb' && style.overflowY === 'visible') {
                 const authoredLines = flow.innerText.replace(/\n$/, '').split('\n').length
                 const authoredHeight = authoredLines * parseFloat(style.lineHeight)

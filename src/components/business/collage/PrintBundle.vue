@@ -19,7 +19,8 @@
    <label v-if="checkCuts">{{ t('tinix.ui.cutReadiness.limit') }} <input v-model.number="cutLimit" type="number" min="1" max="10" step="0.1" /> mm</label>
    <p v-if="(marks||laserSvg) && margin<markMinMargin" class="error">{{ $t('tinix.ui.printLaser.can_le', { mm: markMinMargin }) }}</p><p v-if="laserSvg">{{ $t('tinix.ui.printLaser.tip') }}</p>
    <p>Cụm nhiều lớp được xuất thành một mảnh. Đổi lựa chọn ở đây sẽ được lưu cùng thiết kế.</p>
-   <div v-for="unit in units" :key="unit.id" class="unit"><span>{{ unit.name }}</span><select :value="unit.raised?'raised':'base'" @change="setRole(unit,($event.target as HTMLSelectElement).value)"><option value="base">In trên nền</option><option value="raised">Cắt nổi</option></select></div>
+   <!-- [TINIX] Preview-only artwork stays in the finished layout. -->
+  <div v-for="unit in units" :key="unit.id" class="unit"><span>{{ unit.name }}</span><select :value="unit.previewOnly?'preview':unit.raised?'raised':'base'" @change="setRole(unit,($event.target as HTMLSelectElement).value)"><option value="base">In trên nền</option><option value="raised">Cắt nổi</option><option value="preview">{{ t('tinix.ui.printLaser.previewOnly') }}</option></select></div>
   </fieldset>
   <p role="status">{{ summary }}</p><p class="error" role="alert">{{ error }}</p>
   <!-- [TINIX] Show how much of the complete bundle was regenerated. -->
@@ -99,7 +100,7 @@
 <script setup lang="ts">
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import {useWidgetStore,useCanvasStore} from '@/store'
-import {printUnits,planCollagePrint,parseSvgInset,productionPrintLayers,MARK, type PrintUnit, type PrintPacking} from '@/utils/tinix/collage-print'
+import {printDialogUnits,planCollagePrint,parseSvgInset,productionPrintLayers,MARK, type PrintUnit, type PrintPacking} from '@/utils/tinix/collage-print'
 import {DEFAULT_CUT_LIMIT_MM, inspectCutSheet, type CutReadinessRow} from '@/utils/tinix/cut-readiness'
 import {CUT_REVIEW_EVENT} from '@/utils/tinix/cut-piece-review' // [TINIX]
 import {printTrimCache, inspectPrintTrim, type TrimRow} from '@/utils/tinix/print-trim-review'
@@ -168,8 +169,20 @@ function clearFiles(){trimController?.abort();for(const file of files.value)if(f
 watch(open,v=>{if(!v){clearFiles();issues.value=[];failure.value=''}})
 onBeforeUnmount(clearFiles)
 async function download(){if(stale.value||!approved.value||running.value)return;running.value=true;try{downloadBlob(await zipImages(files.value),`${(props.title||'cat-dan').replace(/[<>:"/\\|?*]/g,'-')}-bo-in.zip`);open.value=false}catch(e:any){failure.value=e.message}finally{running.value=false}}
-const units=computed(()=>printUnits(store.dWidgets))
-function setRole(unit:PrintUnit,role:string){for(const w of store.dWidgets as any[])if(unit.ids.includes(String(w.uuid)))w.printRole=role;store.updateDWidgets();failure.value=''}
+const units=computed(()=>printDialogUnits(store.dWidgets)) // [TINIX]
+// [TINIX] Persist the same flag consumed by the shared print planner.
+function setRole(unit: PrintUnit, role: string) {
+ for (const layer of store.dWidgets as any[]) {
+  if (!unit.ids.includes(String(layer.uuid))) continue
+  if (role === 'preview') layer.printPreviewOnly = true
+  else {
+   delete layer.printPreviewOnly
+   layer.printRole = role
+  }
+ }
+ store.updateDWidgets()
+ failure.value = ''
+}
 const planning=computed(()=>{try{return {plan:planCollagePrint({global:canvas.dPage,layers:store.dWidgets},options.value),error:''}}catch(e:any){return {plan:null,error:e.message}}})
 const errorBeforeExport=computed(()=>planning.value.error||(Number.isNaN(parseSvgInset(svgInset.value))?t('tinix.ui.printLaser.insetInvalid'):'')||(checkCuts.value&&(!Number.isFinite(cutLimit.value)||cutLimit.value<1||cutLimit.value>10)?t('tinix.ui.cutReadiness.invalid'):''))
 const error=computed(()=>errorBeforeExport.value||failure.value)

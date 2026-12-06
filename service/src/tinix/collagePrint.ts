@@ -6,7 +6,7 @@ import { getDesign } from '../db/designs'
 import { planCollagePrint, markCorners, parseSvgInset, productionPrintLayers } from '../../../src/utils/tinix/collage-print'
 import { alphaFromRenders, buildCutSvg, serializeCutSvg, CutSvgOptions } from './cutPaths'
 // [TINIX] Cut paths and print guides consume the same contours.
-import { buildCutPieces, CutPiece } from './printCutGeometry'
+import { buildCutPieces, buildOriginalCutPieces, offsetCutPieces, CutPiece } from './printCutGeometry'
 import { buildAssemblyGuide } from './printAssembly'
 import { filePath, drawLink, serviceLink } from '../configs'
 import { queueRun } from '../utils/node-queue'
@@ -232,10 +232,26 @@ function geometryFor(job:any,index:number,inset:number|undefined):Promise<SheetG
   return oncePerJob(job,'geometry:'+key,async()=>{
     const existing=completed.get(key)
     if(existing)return existing
-    const options=await cutOptions(job,index)
-    const {width,height,dpi,marks}=options
+    const layout=job.layouts[index]
+    const {width,height}=layout.global
+    const dpi=job.dpi
+    const placements=job.placements.filter((p:any)=>p.sheet===index-1)
+    const marks=layout.layers.some((layer:any)=>layer.printMark)?markCorners(width,height,dpi):[]
     const names=new Map<string,string>(job.units.map((unit:any)=>[unit.id,unit.name]))
-    const pieces=buildCutPieces(options,job.placements.filter((p:any)=>p.sheet===index-1),inset,names)
+    // [TINIX] Scope reuse to the same renderer, verified assets and packed pieces.
+    // The requested inset and print-only overlays are applied after original geometry.
+    const originalKey=()=>sheetKey(job,layout,['original-cut-contours',placements])
+    const cacheKey=originalKey()
+    const cached=inset===undefined?undefined:artifacts.get(cacheKey)
+    let pieces:CutPiece[]
+    if(cached&&inset!==undefined){
+      pieces=offsetCutPieces(JSON.parse(cached.toString('utf8')),dpi,inset,names)
+    }else{
+      const options=await cutOptions(job,index)
+      const original=buildOriginalCutPieces(options,placements,names)
+      if(cacheKey&&cacheKey===originalKey())artifacts.set(cacheKey,Buffer.from(JSON.stringify(original)))
+      pieces=buildCutPieces(options,placements,inset,names,original)
+    }
     const result={width,height,dpi,marks,pieces}
     if(job.assembly)completed.set(key,result)
     return result

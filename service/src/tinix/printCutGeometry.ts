@@ -83,13 +83,12 @@ function splitByPlacement(contours: Pt[][], placements: PrintPlacement[]): Map<P
   return assigned
 }
 
-export function buildCutPieces(
-  options: CutSvgOptions, placements: PrintPlacement[], inset: number | undefined,
-  names: ReadonlyMap<string, string>,
+// [TINIX] Trace and normalize once in sheet pixels, before applying the export inset.
+export function buildOriginalCutPieces(
+  options: CutSvgOptions, placements: PrintPlacement[], names: ReadonlyMap<string, string>,
 ): CutPiece[] {
   const pixelsPerMm = options.dpi / 25.4
   const original = splitByPlacement(traceCutContours(options, true), placements)
-  const legacy = inset === undefined ? splitByPlacement(traceCutContours(options), placements) : undefined
   return placements.map(placement => {
     const name = names.get(placement.unitId) || placement.unitId
     const outlines = original.get(placement)!
@@ -98,15 +97,39 @@ export function buildCutPieces(
       return first.top - second.top || first.left - second.left || Math.abs(polygonArea(b[0])) - Math.abs(polygonArea(a[0]))
     })
     if (!regions.length) throw new Error('Không dò được đường bao của mảnh “' + name + '”. Hãy kiểm tra nhóm in và hình in.')
-    const legacyRegions = legacy && normalize(legacy.get(placement)!, pixelsPerMm)
+    return {placement, outlines, regions}
+  })
+}
+
+// [TINIX] Each export receives new final geometry while the original remains reusable.
+export function offsetCutPieces(
+  original: CutPiece[], dpi: number, inset: number | Map<PrintPlacement, Pt[][]>,
+  names: ReadonlyMap<string, string>,
+): CutPiece[] {
+  const pixelsPerMm = dpi / 25.4
+  return original.map(piece => {
+    const {placement, regions} = piece
+    const name = names.get(placement.unitId) || placement.unitId
+    const legacyRegions = typeof inset === 'number' ? undefined : normalize(inset.get(placement)!, pixelsPerMm)
     const offsetError = () => new Error('Khoảng lùi làm mất, tách hoặc đổi đường cắt của mảnh “' + name + '”. Hãy giảm khoảng lùi đường cắt SVG.')
     const finalRegions = regions.map(region => {
-      const result = legacyRegions ? legacyRegions.filter(candidate => insideContour(candidate[0][0], region[0]) &&
-        !region.slice(1).some(hole => insideContour(candidate[0][0], hole))) : insetRegion(region, inset!, pixelsPerMm)
+      const result = typeof inset === 'number' ? insetRegion(region, inset, pixelsPerMm) :
+        legacyRegions!.filter(candidate => insideContour(candidate[0][0], region[0]) &&
+          !region.slice(1).some(hole => insideContour(candidate[0][0], hole)))
       if (result.length !== 1 || result[0].length !== region.length || !validRegion(result[0])) throw offsetError()
       return result[0]
     })
     if (legacyRegions && legacyRegions.length !== finalRegions.length) throw offsetError()
-    return {placement, regions: finalRegions, outlines}
+    return {...piece, regions: finalRegions}
   })
+}
+
+
+// [TINIX] Blank inset retains the original per-piece legacy tracing behavior.
+export function buildCutPieces(
+  options: CutSvgOptions, placements: PrintPlacement[], inset: number | undefined,
+  names: ReadonlyMap<string, string>, original = buildOriginalCutPieces(options, placements, names),
+): CutPiece[] {
+  return offsetCutPieces(original, options.dpi, inset === undefined ?
+    splitByPlacement(traceCutContours(options), placements) : inset, names)
 }

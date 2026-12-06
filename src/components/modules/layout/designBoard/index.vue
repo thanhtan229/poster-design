@@ -85,7 +85,7 @@
 
 <script lang="ts" setup>
 import {printSelection} from '@/utils/tinix/print-selection'
-import {printUnits} from '@/utils/tinix/collage-print'
+import {printUnits, previewOnlyIds} from '@/utils/tinix/collage-print'
 import CutPieceReview from '@/components/business/ai-assistant/CutPieceReview.vue' // [TINIX]
 import ResizeTrimWarning from './comps/ResizeTrimWarning.vue' // [TINIX]
 import CollageReview from './comps/CollageReview.vue' // [TINIX]
@@ -150,7 +150,8 @@ const dWidgets = computed(() => props.renderDWdigets ?? curWidgets.value)
 const dZoom = computed(() => props.zoom ?? curZoom.value)
 
 const printUnitList=computed(()=>printUnits(dWidgets.value))
-const raisedPrintIds=computed(()=>new Set(printUnitList.value.filter(u=>u.raised).flatMap(u=>u.ids)))
+// [TINIX] Clean print preview matches the production background.
+const raisedPrintIds=computed(()=>new Set([...previewOnlyIds(dWidgets.value), ...printUnitList.value.filter(u=>u.raised).flatMap(u=>u.ids)]))
 const highlightedPrintUnits=computed(()=>printUnitList.value.filter(u=>printSelection.selected.includes(u.id)))
 watch(()=>dActiveElement.value?.uuid,id=>{if(!printSelection.active||!id||id==='-1')return;const unit=printUnitList.value.find(u=>u.ids.includes(String(id)));if(unit)printSelection.selected=[unit.id]})
 let _dropIn: string | null = ''

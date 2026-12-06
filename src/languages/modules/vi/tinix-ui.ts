@@ -399,6 +399,7 @@ export default {
     xoa_that_bai: 'Không xóa được mẫu, vui lòng thử lại',
   },
   printLaser: {
+    previewOnly: 'Chỉ xem trước', // [TINIX]
     // [TINIX] Print bundle geometry and assembly instructions.
     inset: 'Khoảng lùi đường cắt SVG (mm)',
     insetHint: 'Để trống để dùng khoảng lùi hiện hành. Nhập 0 để cắt theo đường bao gốc.',

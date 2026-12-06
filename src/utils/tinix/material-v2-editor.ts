@@ -115,7 +115,7 @@ export function buildMaterialV2Layout(pack: MaterialV2Package, assetUrl: AssetUr
   return {
     global: {
       ...pageDefault, width: page.width, height: page.height, dpi: page.dpi, record: {},
-      ...(enablesPrintBundle ? { materialArchiveCollage: true, collage: true } : {}),
+      materialArchiveCollage: true, ...(enablesPrintBundle ? { collage: true } : {}), // [TINIX] Keep legacy v2 archive behavior.
     },
     layers: widgets,
   }
