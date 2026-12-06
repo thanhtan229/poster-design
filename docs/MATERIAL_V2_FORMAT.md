@@ -40,3 +40,15 @@ The exporter copies optional `liveText`, `printGroup`, `cutOuterOnly` and `previ
 The exporter uses independent Studio assets, its source projection and aperture code, and never reads a flattened preview to build layers. Optional references are comparison-only. `--typography-adapter` binds canonical geometry and asset SHA. `--typography-provenance` reads explicit decoration codes from an earlier source record while keeping the authoritative canonical raster, and `--typography-code` tags an explicitly reviewed decoration. Output includes the material ZIP, separate source preview, manifest, validator receipt and source binding. The reference and source render must be pixel-identical when a reference is supplied. The validator verifies ZIP CRC, member hashes, resource bounds, and a replay from individual members.
 
 Placement is baked once per individual RGBA, with a separate alpha mask and photo slot. Future replacement crops into the frozen mask and can fit within the native prepared box. The source geometry stays in the source binding. Authored raster cut pieces and text are movable/editable as their original semantic objects, while glyph and material internals remain upstream. A rotated SUBJECT replacement anchor is an explicit exporter limitation. See the A9 handoff proposal for same-byte delivery and migration gates.
+
+## Prepare assets from a saved editor design
+
+For a single-page editor project, build the frontend and extract `design.json` from the saved `.tinix.zip` into a scratch directory. Then run the sampler using the same Chromium as Windows QA.
+
+```text
+node scripts/tinix-sample-draw-layers.mjs path/to/design.json path/to/new-sampled-assets
+```
+
+The sampler runs the built Draw page locally at 1× on transparent backing. It keeps PNG bytes already at placement size. It captures scaled or clipped PNGs one layer at a time, and captures a mounted photo's mask separately so the photo can still be replaced in the editor. This profile supports embedded static fill/cover images with unchanged image transforms and untransformed parent groups. Text stays live in the Material manifest and follows the existing ink fallback contract.
+
+The sampler supplies the placement boxes and SHA-256 values in `sampling.json`. Use these PNGs as prepared assets in the Material v2 package and retain the sampling receipt with QA evidence. Compare the resulting Draw and final SVG against the approved artifacts after import and Save/Reopen.
