@@ -869,6 +869,19 @@ Báo cáo tự động nằm ở `.runtime/frame-photo-7001-auto/latest.json` v�
 - [TINIX] Quy trình A9 cục bộ gọi preflight trước khi dừng listener production. Chạy `activate.ps1 -PreflightOnly` trong thư mục bàn giao cục bộ để chỉ kiểm candidate, hoặc gọi script PowerShell trong repo với `-ReleaseRoot`, `-IndexSha256` và `-Port`. Kết quả khác PASS chặn bước chuyển cổng.
 - [TINIX] Báo cáo preflight ghi `timingsMs.backendStartup` từ lúc gọi tiến trình backend đến khi service báo đã lắng nghe, và `timingsMs.rendererWarmup` từ lúc gửi POST đến khi đọc xong phản hồi HTTP 204. Hai số đo dùng đồng hồ đơn điệu và không gồm bước đối chiếu SHA.
 
+### Preflight font Material v2 cho Bản 05
+
+- [TINIX] Dùng lệnh phát hành Bản 05 dưới đây trước khi chuyển cổng. Lệnh luôn truyền `-MaterialV2ReviewRoot` vào preflight và yêu cầu kết quả đạt cho cả D01 và D04. Mặc định dùng `D:/TinixCreativeStudio/projects/STILL-HERE-001`. Nếu đặt hồ sơ ở máy khác, chỉ định `-MaterialV2ReviewRoot` với gốc dự án tại máy đó. Bản build cần bật `VITE_ENABLE_MATERIAL_V2=true`. Gốc dự án chứa ZIP trong `MATERIAL-V2-WINDOWS-QA-02` và Draw Owner trong `POLAROID-VI-REVIEW-05`. Hai tệp được ràng buộc bằng SHA-256.
+
+```powershell
+./scripts/tinix-release-material-v2-review05.ps1 -ReleaseRoot $releaseRoot -IndexSha256 $indexSha256 -Port 17207 -ReceiptPath $qaReceipt
+```
+
+- [TINIX] Khi đã được phép chuyển cổng, dùng cùng lệnh với `-ReceiptPath $qaReceipt -SwitchScript $activationScript` và cùng `-ReleaseRoot` / `-IndexSha256`. Biên nhận ghi đường dẫn importer Chromium thực tải cùng SHA-256 đối chiếu với HTTP mới và tệp build. Lệnh yêu cầu D01 và D04 đạt, rồi đọc lại SHA của `dist/index.html` và bundle importer ngay trước khi gọi script kích hoạt. Biên nhận thiếu chứng cứ bundle cần chạy lại Windows QA. Script kích hoạt nhận `-ReleaseRoot` và `-IndexSha256` đã xác minh.
+- [TINIX] `./scripts/tinix-release-material-v2-review05.test.ps1` chạy trên Windows CI. Bài kiểm dùng build tạm và script chuyển cổng mô phỏng. Build khớp phải gọi script một lần. Sửa riêng bundle và giữ nguyên SHA của index phải bị chặn, với số lần gọi thêm bằng 0.
+- [TINIX] Bài kiểm đọc ba hồ sơ font từ API production và xác nhận tệp font theo SHA. Backend cô lập phải trả lại hồ sơ giống hệt qua API trước khi Chromium nhập ZIP và render Draw 1×. Dữ liệu font thử chỉ nằm trong thư mục tạm của preflight.
+- [TINIX] Xem `materialV2Typography.regions.D01` và `D04` trong JSON. Mỗi vùng ghi số pixel có ít nhất một kênh RGB lệch trên 20 mức, giới hạn đã duyệt, MAE RGB thang 0–255 và lệch kênh lớn nhất. D01 đạt khi có tối đa 12.500 pixel lệch và D04 đạt khi có tối đa 4.100 pixel lệch. Chỉ cần một vùng vượt giới hạn, preflight trả `FAIL` và mã thoát khác 0, kèm báo cáo đo. Lỗi thiếu hoặc lệch hồ sơ, SHA, nhập ZIP hay Draw làm preflight thất bại. Preflight chung vẫn chạy được khi không chọn bài kiểm Bản 05.
+
 ### Khởi động A9 bằng Node đã qua preflight
 
 - [TINIX] Khi bản A9 có marker `active`, launcher đọc `preflight-last.json`, kiểm đường dẫn và phiên bản Node rồi gọi ts-node trực tiếp bằng executable đó. Bản phát hành được giữ nguyên qua lần khởi động lại. Báo cáo preflight thiếu hoặc Node đổi phiên bản thì dừng khởi động A9.

@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory)][string]$ReleaseRoot,
   [Parameter(Mandatory)][string]$IndexSha256,
   [int]$Port = 17207,
-  [string]$NodePath
+  [string]$NodePath,
+  [string]$MaterialV2ReviewRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,8 +14,14 @@ if (![IO.Path]::IsPathFullyQualified($NodePath) -or !(Test-Path -LiteralPath $No
   throw 'Provide one absolute executable path for Node.'
 }
 $runner = Join-Path $PSScriptRoot 'tinix-release-preflight.mjs'
-$report = & $NodePath $runner --node $NodePath --release $ReleaseRoot --port $Port --index-sha256 $IndexSha256
-if ($LASTEXITCODE -ne 0) { throw "Release preflight failed (exit $LASTEXITCODE)." }
+$argsForPreflight = @('--node', $NodePath, '--release', $ReleaseRoot, '--port', $Port, '--index-sha256', $IndexSha256)
+if ($MaterialV2ReviewRoot) {
+  $argsForPreflight += @('--material-v2-review-root', $MaterialV2ReviewRoot)
+}
+$report = & $NodePath $runner @argsForPreflight
+if ($LASTEXITCODE -ne 0) {
+  throw "Release preflight failed (exit $LASTEXITCODE). $report"
+}
 $result = $report | ConvertFrom-Json
 if ($result.status -ne 'PASS') { throw 'Release preflight did not return a passing report.' }
 $result
