@@ -892,3 +892,11 @@ node scripts/tinix-a9-gui-check.mjs --app http://127.0.0.1:7033 `
 [TINIX] Watcher của bản A9 đã ghim chạy một lượt kiểm GUI A9 sau khi frontend sẵn sàng, rồi tiếp tục theo dõi F02. Đặt `a9-gui-qa.json` cạnh thư mục `release` trong thư mục ghim cục bộ. Tệp cấu hình nhận bốn đường dẫn `archive`, `approved-draw`, `review-lock` và `baseline`; đường dẫn tương đối tính từ tệp cấu hình. Watcher lấy cổng, thư mục release và DB của chính service đang theo dõi.
 
 [TINIX] Báo cáo nằm ở `.runtime/a9-gui-<cổng>-auto/startup-*/startup.json` và dẫn đến báo cáo GUI chi tiết. Thiếu cấu hình ghi `SKIP`, lỗi ghi `FAIL`. Kết quả không điều khiển service, frontend hoặc rollback. Giữ cấu hình và toàn bộ thư mục kết quả ngoài Git.
+
+### Material v2 giữ kiểu chữ và cụm in
+
+- [TINIX] Build Windows QA tối thiểu `2.0.1-material-v2-qa.1` đọc `liveText.fontStyle`, `printGroup` và `cutOuterOnly`; bật `VITE_ENABLE_MATERIAL_V2=true` khi build. Kiểu nghiêng của nét chữ dùng thuộc tính CSS của widget chữ, độc lập với góc xoay lớp. Font thư viện được so SHA-256 trước khi mở.
+- [TINIX] Cụm in dùng các lớp độc lập theo z-order. Bộ xếp áp kiểu cắt ngoài cho toàn mảnh khi một lớp gốc cùng cụm khai báo true. Các lớp bóng chỉ xem trước bị loại khỏi tờ nền và tờ cắt. Draw thành phẩm vẫn giữ các lớp này.
+- [TINIX] Tái sử dụng đường xuất ráp đã dùng trong hồ sơ Windows Bản 05. `PrintBundle.vue`, khóa i18n và service xuất ảnh chuyển khoảng lùi SVG vào tác vụ xuất, rồi dùng đường cắt cuối để dựng nét đứt lùi 2 mm và đánh số trên nền/tờ cắt. Xem `docs/MATERIAL_V2_FORMAT.md` cho hợp đồng và tương thích.
+- [TINIX] `scripts/tinix-sample-draw-layers.mjs` chuẩn hóa các PNG ảnh độc lập bằng Draw 1× trên nền trong suốt. Tách ảnh và mask khi lấy mẫu slot, lưu SHA của PNG, thiết kế nguồn và frontend trong `sampling.json`. Bản PNG đã đúng kích thước giữ byte nguồn.
+- [TINIX] Khi tích hợp vào production, giữ chế độ chỉ xem trước trong hộp thoại Bộ in và trên canvas nền sạch, cờ lưu mẫu từ ZIP Material v2 cũ, chỗ dư cho chân chữ và cache contour gốc của bản Windows đang chạy. Bộ xếp vẫn áp cờ cắt ngoài ở cấp mảnh vật lý.

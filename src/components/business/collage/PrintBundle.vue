@@ -1,18 +1,26 @@
 <template>
  <el-dialog v-model="open" class="print-bundle-dialog" title="Xuất bộ JPG cắt dán" width="850px" top="4vh" append-to-body :close-on-click-modal="!running" :close-on-press-escape="!running" :show-close="!running">
-  <p>Nền sạch + các tờ chi tiết cắt + ảnh hoàn thiện. Mỗi cụm giữ nguyên kích thước in; không tự thu nhỏ.</p>
+  <!-- [TINIX] Describe the actual bundle when the overlay is enabled. -->
+  <p>{{ t(assemblyGuide ? 'tinix.ui.printLaser.assemblyIntro' : 'tinix.ui.printLaser.bundleIntro') }}</p>
   <fieldset :disabled="running">
    <p><b>Tất cả JPG cùng khổ {{ (canvas.dPage.width*25.4/(canvas.dPage.dpi||300)).toFixed(1) }} × {{ (canvas.dPage.height*25.4/(canvas.dPage.dpi||300)).toFixed(1) }} mm</b> · {{ canvas.dPage.width }} × {{ canvas.dPage.height }} px. Tự thêm tờ cùng khổ khi thiếu chỗ.</p>
    <label>Lề <input v-model.number="margin" type="number" min="0" max="100" /> mm</label><label>Khoảng cách <input v-model.number="gap" type="number" min="0" max="100" /> mm</label>
    <!-- [TINIX] Prefer previous positions when they fit without extra sheets. -->
    <label><input v-model="retainPositions" type="checkbox" /> {{ t('tinix.ui.trimReview.retainPositions') }}</label>
    <label><input v-model="laserSvg" type="checkbox" /> {{ $t('tinix.ui.printLaser.svg') }}</label><label><input v-model="marks" type="checkbox" /> {{ $t('tinix.ui.printLaser.marks') }}</label>
+   <!-- [TINIX] These settings apply only to the current export. -->
+   <label>{{ t('tinix.ui.printLaser.inset') }}
+    <input v-model.trim="svgInset" type="text" inputmode="decimal" placeholder="0,3" aria-describedby="svg-inset-hint" />
+   </label>
+   <p id="svg-inset-hint">{{ t('tinix.ui.printLaser.insetHint') }}</p>
+   <label><input v-model="assemblyGuide" type="checkbox" /> {{ t('tinix.ui.printLaser.assemblyGuide') }}</label>
    <!-- [TINIX] Đo đường cắt thành phẩm theo mm, dùng chung SVG với bộ xuất. -->
    <label><input v-model="checkCuts" type="checkbox" /> {{ t('tinix.ui.cutReadiness.enable') }}</label>
    <label v-if="checkCuts">{{ t('tinix.ui.cutReadiness.limit') }} <input v-model.number="cutLimit" type="number" min="1" max="10" step="0.1" /> mm</label>
    <p v-if="(marks||laserSvg) && margin<markMinMargin" class="error">{{ $t('tinix.ui.printLaser.can_le', { mm: markMinMargin }) }}</p><p v-if="laserSvg">{{ $t('tinix.ui.printLaser.tip') }}</p>
    <p>Cụm nhiều lớp được xuất thành một mảnh. Đổi lựa chọn ở đây sẽ được lưu cùng thiết kế.</p>
-   <div v-for="unit in units" :key="unit.id" class="unit"><span>{{ unit.name }}</span><select :value="unit.raised?'raised':'base'" @change="setRole(unit,($event.target as HTMLSelectElement).value)"><option value="base">In trên nền</option><option value="raised">Cắt nổi</option></select></div>
+   <!-- [TINIX] Preview-only artwork stays in the finished layout. -->
+  <div v-for="unit in units" :key="unit.id" class="unit"><span>{{ unit.name }}</span><select :value="unit.previewOnly?'preview':unit.raised?'raised':'base'" @change="setRole(unit,($event.target as HTMLSelectElement).value)"><option value="base">In trên nền</option><option value="raised">Cắt nổi</option><option value="preview">{{ t('tinix.ui.printLaser.previewOnly') }}</option></select></div>
   </fieldset>
   <p role="status">{{ summary }}</p><p class="error" role="alert">{{ error }}</p>
   <!-- [TINIX] Show how much of the complete bundle was regenerated. -->
@@ -63,10 +71,22 @@
     </tbody>
    </table>
   </section>
+  <!-- [TINIX] Keep the number and sheet available even when a guide mark cannot fit. -->
+  <section v-if="assemblyRows.length && !stale" class="cut-readiness">
+   <h3>{{ t('tinix.ui.printLaser.assemblyList') }}</h3>
+   <table>
+    <thead><tr><th>{{ t('tinix.ui.printLaser.assemblyNumber') }}</th><th>{{ t('tinix.ui.cutReadiness.piece') }}</th><th>{{ t('tinix.ui.printLaser.assemblySheet') }}</th></tr></thead>
+    <tbody>
+     <tr v-for="row in assemblyRows" :key="row.number" :class="{ 'cut-warning': row.warnings.length }">
+      <th scope="row">{{ row.number }}</th><td>{{ row.name }}<small v-for="warning in row.warnings" :key="warning">{{ warning }}</small></td><td>{{ row.sheet }}</td>
+     </tr>
+    </tbody>
+   </table>
+  </section>
   <div v-if="files.length" class="real-previews">
-   <figure v-for="file in files" :key="file.name"><figcaption>{{ file.name }}</figcaption><a :href="file.url" target="_blank" rel="noopener"><img :src="file.url" :alt="file.name" /></a><small>Bấm ảnh để xem lớn · cùng khổ thành phẩm</small></figure>
+   <figure v-for="file in previews" :key="file.name"><figcaption>{{ file.name }}</figcaption><a :href="file.url" target="_blank" rel="noopener"><img :src="file.url" :alt="file.name" /></a><small>Bấm ảnh để xem lớn · cùng khổ thành phẩm</small></figure>
   </div>
-  <p v-if="files.length && !stale"><label><input v-model="approved" type="checkbox" /> Người làm: tôi đã xem nền sạch, tất cả tờ cắt và ảnh hoàn thiện (chưa phải khách duyệt).</label></p>
+  <p v-if="files.length && !stale"><label><input v-model="approved" type="checkbox" /> {{ t('tinix.ui.printLaser.reviewedBundle') }}</label></p>
   <fieldset v-if="files.length && !stale" :disabled="running||!!archivedId" class="customer-approval">
    <label><input v-model="customerApproved" type="checkbox" /> Khách đã duyệt đúng bộ ảnh đang xem.</label>
    <label>Ghi chú duyệt <input v-model="approvalNote" maxlength="1000" placeholder="Tên người duyệt / mã trao đổi (tùy chọn)" style="width:300px" /></label>
@@ -80,7 +100,7 @@
 <script setup lang="ts">
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import {useWidgetStore,useCanvasStore} from '@/store'
-import {printUnits,planCollagePrint,MARK, type PrintUnit, type PrintPacking} from '@/utils/tinix/collage-print'
+import {printDialogUnits,planCollagePrint,parseSvgInset,productionPrintLayers,MARK, type PrintUnit, type PrintPacking} from '@/utils/tinix/collage-print'
 import {DEFAULT_CUT_LIMIT_MM, inspectCutSheet, type CutReadinessRow} from '@/utils/tinix/cut-readiness'
 import {CUT_REVIEW_EVENT} from '@/utils/tinix/cut-piece-review' // [TINIX]
 import {printTrimCache, inspectPrintTrim, type TrimRow} from '@/utils/tinix/print-trim-review'
@@ -104,6 +124,10 @@ const margin=ref(10); const gap=ref(5)
 const retainPositions=ref(true)
 let previousPacking:{design:string;pageIndex:number;packing:PrintPacking}|undefined
 const packingStats=ref<{mode:string;retained:number;rebuilt:number;sheets:number}>()
+// [TINIX] Blank retains the original per-piece setting and its usual fallback.
+const svgInset=ref('')
+const assemblyGuide=ref(false)
+const assemblyRows=ref<Array<{number:string;name:string;sheet:number;warnings:string[]}>>([])
 const laserSvg=ref(true); const marks=ref(true); const markMinMargin=MARK.minMarginMm
 const checkCuts=ref(true); const cutLimit=ref(DEFAULT_CUT_LIMIT_MM); const cutRows=ref<CutReadinessRow[]>([])
 const hasCutIssue=cutNeedsReview
@@ -115,8 +139,9 @@ function reviewPiece(id:string){
  window.dispatchEvent(new CustomEvent(CUT_REVIEW_EVENT,{detail:{id,limit:cutLimit.value}}))
 }
 const t=(k:string,p?:any)=>i18n.global.t(k,p) as string
-const options=computed(()=>({marginMm:margin.value,gapMm:gap.value,marks:marks.value||laserSvg.value}))
+const options=computed(()=>({marginMm:margin.value,gapMm:gap.value,marks:marks.value||laserSvg.value,svgInsetMm:svgInset.value,assemblyGuide:assemblyGuide.value}))
 const files=ref<Array<{name:string;blob:Blob;url:string}>>([]); const issues=ref<Array<{severity:string;message:string}>>([]); const approved=ref(false); const previewSignature=ref('')
+const previews=computed(()=>files.value.filter(file=>Boolean(file.url))) // [TINIX]
 const trimRows=ref<TrimRow[]>([])
 const trimComplete=ref(false)
 const trimStats=ref<Awaited<ReturnType<typeof inspectPrintTrim>>['stats']>()
@@ -140,14 +165,26 @@ const shownIssues=computed(()=>{
 const signature=computed(()=>JSON.stringify({pageIndex:canvas.dCurrentPage,page:canvas.dPage,layers:store.dWidgets,options:options.value,laserSvg:laserSvg.value,checkCuts:checkCuts.value,cutLimit:cutLimit.value,retainPositions:retainPositions.value}))
 const stale=computed(()=>signature.value!==previewSignature.value)
 watch(signature,()=>{approved.value=false;customerApproved.value=false;intentional.value=[]})
-function clearFiles(){trimController?.abort();for(const file of files.value)URL.revokeObjectURL(file.url);files.value=[];cutRows.value=[];trimRows.value=[];trimComplete.value=false;trimStats.value=undefined;bundleStats.value=undefined;packingStats.value=undefined;intentional.value=[];approved.value=false;customerApproved.value=false;archivedId.value='';releaseJob()}
+function clearFiles(){trimController?.abort();for(const file of files.value)if(file.url)URL.revokeObjectURL(file.url);files.value=[];assemblyRows.value=[];cutRows.value=[];trimRows.value=[];trimComplete.value=false;trimStats.value=undefined;bundleStats.value=undefined;packingStats.value=undefined;intentional.value=[];approved.value=false;customerApproved.value=false;archivedId.value='';releaseJob()}
 watch(open,v=>{if(!v){clearFiles();issues.value=[];failure.value=''}})
 onBeforeUnmount(clearFiles)
 async function download(){if(stale.value||!approved.value||running.value)return;running.value=true;try{downloadBlob(await zipImages(files.value),`${(props.title||'cat-dan').replace(/[<>:"/\\|?*]/g,'-')}-bo-in.zip`);open.value=false}catch(e:any){failure.value=e.message}finally{running.value=false}}
-const units=computed(()=>printUnits(store.dWidgets))
-function setRole(unit:PrintUnit,role:string){for(const w of store.dWidgets as any[])if(unit.ids.includes(String(w.uuid)))w.printRole=role;store.updateDWidgets();failure.value=''}
+const units=computed(()=>printDialogUnits(store.dWidgets)) // [TINIX]
+// [TINIX] Persist the same flag consumed by the shared print planner.
+function setRole(unit: PrintUnit, role: string) {
+ for (const layer of store.dWidgets as any[]) {
+  if (!unit.ids.includes(String(layer.uuid))) continue
+  if (role === 'preview') layer.printPreviewOnly = true
+  else {
+   delete layer.printPreviewOnly
+   layer.printRole = role
+  }
+ }
+ store.updateDWidgets()
+ failure.value = ''
+}
 const planning=computed(()=>{try{return {plan:planCollagePrint({global:canvas.dPage,layers:store.dWidgets},options.value),error:''}}catch(e:any){return {plan:null,error:e.message}}})
-const errorBeforeExport=computed(()=>planning.value.error||(checkCuts.value&&(!Number.isFinite(cutLimit.value)||cutLimit.value<1||cutLimit.value>10)?t('tinix.ui.cutReadiness.invalid'):''))
+const errorBeforeExport=computed(()=>planning.value.error||(Number.isNaN(parseSvgInset(svgInset.value))?t('tinix.ui.printLaser.insetInvalid'):'')||(checkCuts.value&&(!Number.isFinite(cutLimit.value)||cutLimit.value<1||cutLimit.value>10)?t('tinix.ui.cutReadiness.invalid'):''))
 const error=computed(()=>errorBeforeExport.value||failure.value)
 const summary=computed(()=>running.value?progress.value:planning.value.plan?`${planning.value.plan.units.filter(u=>u.raised).length} mảnh cắt · ${planning.value.plan.names.length-2} tờ cắt · ${canvas.dPage.dpi||300} DPI`:'')
 async function exportBundle(){
@@ -169,7 +206,7 @@ async function exportBundle(){
    const snapshot=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/data`,{signal:AbortSignal.any([review.signal,AbortSignal.timeout(15000)])})
    if(!snapshot.ok)throw new Error('Missing print layout')
    const page=JSON.parse((await snapshot.json()).data).at(-1)
-   const trim=await inspectPrintTrim(page.global,page.layers,review.signal,(i,n)=>{
+   const trim=await inspectPrintTrim(page.global,productionPrintLayers(page.layers),review.signal,(i,n)=>{
     progress.value=t('tinix.ui.trimReview.progress',{i,n})
    },printTrimCache)
    trimRows.value=trim.rows
@@ -178,6 +215,18 @@ async function exportBundle(){
   }catch{
    if(review.signal.aborted)return
    issues.value.push({severity:'warning',message:t('tinix.ui.trimReview.failed')})
+  }
+  if(assemblyGuide.value){
+   progress.value=t('tinix.ui.printLaser.assemblyProgress')
+   const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/assembly`,{signal:AbortSignal.timeout(600000)})
+   const data=await r.json()
+   if(!r.ok)throw new Error(data.message||t('tinix.ui.printLaser.loi_svg'))
+   assemblyRows.value=data.rows
+   const list=assemblyRows.value.map(row=>{
+    const sheet=t('tinix.ui.cutReadiness.sheet',{n:row.sheet})
+    return [row.number,row.name,sheet,...row.warnings].join(' · ')
+   })
+   if(list.length)files.value.push({name:'04_danh_sach_rap.txt',blob:new Blob([list.join('\r\n')+'\r\n'],{type:'text/plain;charset=utf-8'}),url:''})
   }
   for(let i=0;i<job.names.length;i++){
    progress.value=`Đang xuất ${i+1}/${job.names.length}: ${job.names[i]}`

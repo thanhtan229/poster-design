@@ -3,8 +3,11 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { getDesign } from '../db/designs'
-import { planCollagePrint, markCorners } from '../../../src/utils/tinix/collage-print'
-import { alphaFromRenders, buildCutSvg } from './cutPaths'
+import { planCollagePrint, markCorners, parseSvgInset, productionPrintLayers } from '../../../src/utils/tinix/collage-print'
+import { alphaFromRenders, buildCutSvg, serializeCutSvg, CutSvgOptions } from './cutPaths'
+// [TINIX] Cut paths and print guides consume the same contours.
+import { buildCutPieces, buildOriginalCutPieces, offsetCutPieces, CutPiece } from './printCutGeometry'
+import { buildAssemblyGuide } from './printAssembly'
 import { filePath, drawLink, serviceLink } from '../configs'
 import { queueRun } from '../utils/node-queue'
 import { MAX_EXPORT_SIDE, MAX_EXPORT_PIXELS } from '../utils/export-limits'
@@ -114,16 +117,27 @@ router.post('/api/tinix/collage-print', async(req:any,res:any)=>{
   const data=JSON.parse(saved.data),index=Number(req.body.pageIndex)||0
   if(!Array.isArray(data)||!Number.isInteger(index)||!data[index])throw new Error('Trang không hợp lệ')
   // [TINIX] Revalidate prior positions against the current paper, dimensions and gap.
-  const plan=planCollagePrint(data[index],req.body.options,req.body.previousPacking)
-  const issues=await preflightPrint(data[index])
+  const options=req.body.options
+  const inset=parseSvgInset(options?.svgInsetMm)
+  if(Number.isNaN(inset))throw new Error('Khoảng lùi phải từ 0 đến 5 mm')
+  const plan=planCollagePrint(data[index],options,req.body.previousPacking)
+  const issues=await preflightPrint({...data[index],layers:productionPrintLayers(data[index].layers)}) // [TINIX]
   if(issues.some(i=>i.severity==='error'))return res.status(400).json({message:'Cần sửa lỗi trước khi xuất.',issues})
   if(plan.layouts.length>52)throw new Error('Bộ xuất vượt 50 tờ cắt. Hãy kiểm tra kích thước các cụm.')
-  const id=crypto.randomBytes(16).toString('hex');jobs.set(id,{...plan,designId:Number(req.body.designId),title:saved.title,options:req.body.options,images:{},expires:Date.now()+30*60*1000})
+  const id=crypto.randomBytes(16).toString('hex');jobs.set(id,{...plan,designId:Number(req.body.designId),title:saved.title,options,inset,validateGeometry:Object.prototype.hasOwnProperty.call(options,'svgInsetMm'),assembly:options.assemblyGuide===true,images:{},expires:Date.now()+30*60*1000})
   res.json({id,issues,names:plan.names,widths:plan.layouts.map((l:any)=>l.global.width),heights:plan.layouts.map((l:any)=>l.global.height),dpi:plan.dpi,packing:plan.packing,packingMode:plan.packingMode,retained:plan.retained})
  }catch(e){res.status(400).json({message:(e as Error).message})}
 })
 router.get('/api/tinix/collage-print/:id/data',(req:any,res:any)=>{
  try{res.json({data:JSON.stringify(lookup(req.params.id).layouts)})}catch(e){res.status(404).json({message:(e as Error).message})}
+})
+// [TINIX] The list stays available even for individual pieces without room for a mark.
+router.get('/api/tinix/collage-print/:id/assembly',async(req:any,res:any)=>{
+ try{
+  const job=lookup(req.params.id)
+  if(!job.assembly)throw new Error('Bộ xuất chưa bật sơ đồ ráp.')
+  res.json({rows:(await assemblyFor(job)).rows})
+ }catch(e){res.status(400).json({message:(e as Error).message})}
 })
 router.delete('/api/tinix/collage-print/:id',(req:any,res:any)=>{dispose(req.params.id);res.json({ok:true})})
 router.post('/api/tinix/collage-print/:id/approve',(req:any,res:any)=>{
@@ -136,10 +150,12 @@ router.get('/api/tinix/collage-print/:id/image/:index',async(req:any,res:any)=>{
   if(job.images[index])return res.setHeader('X-Tinix-Print-Cache','job').type('jpeg').sendFile(job.images[index])
   const produced=await oncePerJob(job,'jpg:'+index,async()=>{
    const directory=path.join(filePath,'print-exports');fs.mkdirSync(directory,{recursive:true})
-   const key=sheetKey(job,layout,'jpg')
+   const overlay=job.assembly&&index<job.layouts.length-1?(await assemblyFor(job)).overlays[index]:undefined
+   const settings=overlay?['assembly-jpg',crypto.createHash('sha256').update(overlay).digest('hex')]:'jpg'
+   const key=sheetKey(job,layout,settings)
    const reused=artifacts.get(key)
-   const jpeg=reused||await renderJpeg(job,layout,req.params.id,index,req,directory)
-   if(!reused&&key===sheetKey(job,layout,'jpg'))artifacts.set(key,jpeg)
+   const jpeg=reused||await renderJpeg(job,layout,req.params.id,index,req,directory,overlay)
+   if(!reused&&key===sheetKey(job,layout,settings))artifacts.set(key,jpeg)
    if(jobs.get(req.params.id)!==job)throw new Error('Bộ xuất đã hết hạn. Hãy xuất lại.')
    // Each job owns a complete set of JPG files for approval and cleanup.
    const cached=path.join(directory,req.params.id+'-'+index+'.jpg');fs.writeFileSync(cached,jpeg);job.images[index]=cached
@@ -148,11 +164,14 @@ router.get('/api/tinix/collage-print/:id/image/:index',async(req:any,res:any)=>{
   if(!res.headersSent)res.setHeader('X-Tinix-Print-Cache',produced.reused?'hit':'miss').type('jpeg').send(produced.jpeg)
  }catch(e){if(!res.headersSent)res.status(500).json({message:(e as Error).message,issues:(e as any).issues||[]})}
 })
-async function renderJpeg(job:any,layout:any,id:string,index:number,req:any,directory:string){
+async function renderJpeg(job:any,layout:any,id:string,index:number,req:any,directory:string,overlay?:Buffer){
  const sign=crypto.randomBytes(16).toString('hex'),temporary=path.join(directory,sign+'.png');req._queueSign=sign
  try{
-  await queueRun(saveScreenshot,`${drawLink}?exportJob=${id}&index=${index}&hq=1`,{width:layout.global.width,height:layout.global.height,path:temporary,prevent:true},sign)
-  return await sharp(temporary).flatten({background:'#ffffff'}).toColourspace('srgb').jpeg({quality:100,chromaSubsampling:'4:4:4'}).withMetadata({density:job.dpi}).toBuffer() as Buffer
+  await queueRun(saveScreenshot,`${drawLink}?exportJob=${id}&index=${index}&hq=1`,{width:layout.global.width,height:layout.global.height,path:temporary,prevent:true,
+   allowTextFontOverhang:layout.global.materialArchiveCollage===true},sign) // [TINIX]
+  const image=sharp(temporary).flatten({background:'#ffffff'}).toColourspace('srgb')
+  if(overlay)image.composite([{input:overlay,top:0,left:0}])
+  return await image.jpeg({quality:100,chromaSubsampling:'4:4:4'}).withMetadata({density:job.dpi}).toBuffer() as Buffer
  }finally{try{fs.unlinkSync(temporary)}catch(_){}}
 }
 // ───────────── Đường cắt laser (SVG) cho từng tờ chi tiết cắt ─────────────
@@ -163,7 +182,8 @@ async function renderRaw(job:any,layout:any){
  const temporary=path.join(directory,sign+'.png')
  jobs.set(tmpId,{layouts:[layout],names:['tam.png'],dpi:job.dpi,images:{},expires:Date.now()+10*60*1000})
  try{
-  await queueRun(saveScreenshot,`${drawLink}?exportJob=${tmpId}&index=0&hq=1`,{width:layout.global.width,height:layout.global.height,path:temporary,prevent:true},sign)
+  await queueRun(saveScreenshot,`${drawLink}?exportJob=${tmpId}&index=0&hq=1`,{width:layout.global.width,height:layout.global.height,path:temporary,prevent:true,
+   allowTextFontOverhang:layout.global.materialArchiveCollage===true},sign) // [TINIX]
   return await sharp(temporary).removeAlpha().raw().toBuffer({resolveWithObject:true})
  }finally{dispose(tmpId);try{fs.unlinkSync(temporary)}catch(_){} }
 }
@@ -171,18 +191,21 @@ router.get('/api/tinix/collage-print/:id/cut/:index',async(req:any,res:any)=>{
  try{
   const job=lookup(req.params.id),index=Number(req.params.index)
   if(!Number.isInteger(index)||index<1||index>job.layouts.length-2)throw new Error('Không phải tờ chi tiết cắt')
-  const inset=req.query.inset===undefined?0.3:Number(req.query.inset)
-  if(!Number.isFinite(inset)||inset<0||inset>5)throw new Error('Khoảng lùi phải từ 0 đến 5 mm')
+  const separateInset=parseSvgInset(req.query.inset)
+  if(Number.isNaN(separateInset))throw new Error('Khoảng lùi phải từ 0 đến 5 mm')
+  if(separateInset!==undefined&&(job.assembly||job.inset!==undefined)&&separateInset!==job.inset) {
+   throw new Error('Hãy tạo lần xuất mới để thay đổi khoảng lùi đường cắt SVG.')
+  }
+  const inset=job.inset===undefined?separateInset:job.inset
   job.cuts=job.cuts||{};const cacheKey=index+':'+inset
   if(job.cuts[cacheKey])return res.setHeader('X-Tinix-Print-Cache','job').type('image/svg+xml').send(job.cuts[cacheKey])
   const layout=job.layouts[index]
-  const placements=job.placements.filter((p:any)=>p.sheet===index-1)
   const title=(job.title||'Đường cắt')+' · '+job.names[index]
-  const settings=['svg',inset,placements,title]
+  const settings=['svg',2,inset,job.assembly,job.validateGeometry,job.placements.filter((p:any)=>p.sheet===index-1),title] // [TINIX]
   const produced=await oncePerJob(job,'svg:'+cacheKey,async()=>{
    const key=sheetKey(job,layout,settings)
    const reused=artifacts.get(key)
-   const svg=reused||Buffer.from(await renderCut(job,layout,placements,inset,title))
+   const svg=reused||Buffer.from(await renderCut(job,index,inset,title))
    if(!reused&&key===sheetKey(job,layout,settings))artifacts.set(key,svg)
    if(jobs.get(req.params.id)!==job)throw new Error('Bộ xuất đã hết hạn. Hãy xuất lại.')
    job.cuts[cacheKey]=svg
@@ -191,14 +214,67 @@ router.get('/api/tinix/collage-print/:id/cut/:index',async(req:any,res:any)=>{
   res.setHeader('X-Tinix-Print-Cache',produced.reused?'hit':'miss').type('image/svg+xml').send(produced.svg)
  }catch(e){if(!res.headersSent)res.status(500).json({message:(e as Error).message})}
 })
-async function renderCut(job:any,layout:any,placements:any[],inset:number,title:string){
+// [TINIX] Derive alpha before adding print-only guide marks.
+async function cutOptions(job:any,index:number):Promise<CutSvgOptions>{
+  const layout=job.layouts[index]
   const {width,height}=layout.global
   const variant=(color:string)=>{const v=JSON.parse(JSON.stringify(layout));v.layers=v.layers.filter((l:any)=>!l.printMark);v.global.backgroundColor=color;v.global.backgroundImage='';v.global.backgroundGradient='';return v}
   const white=await renderRaw(job,variant('#ffffff')),black=await renderRaw(job,variant('#000000'))
   if(white.info.width!==width||white.info.height!==height||black.info.width!==width||black.info.height!==height)throw new Error('Ảnh dựng sai kích thước, không dò được đường cắt')
   const alpha=alphaFromRenders(white.data,black.data,width,height,white.info.channels)
-  const hasMarks=layout.layers.some((l:any)=>l.printMark)
-  const result=buildCutSvg({alpha,width,height,dpi:job.dpi,placements,defaultInsetMm:inset,marks:hasMarks?markCorners(width,height,job.dpi):[],title})
+  const marks=layout.layers.some((l:any)=>l.printMark)?markCorners(width,height,job.dpi):[]
+  return {alpha,width,height,dpi:job.dpi,placements:job.placements.filter((p:any)=>p.sheet===index-1),marks}
+}
+type SheetGeometry = { width:number; height:number; dpi:number; marks:CutSvgOptions['marks']; pieces:CutPiece[] }
+function geometryFor(job:any,index:number,inset:number|undefined):Promise<SheetGeometry>{
+  const key=index+':'+inset
+  const completed:Map<string,SheetGeometry>=job.geometry||(job.geometry=new Map())
+  return oncePerJob(job,'geometry:'+key,async()=>{
+    const existing=completed.get(key)
+    if(existing)return existing
+    const layout=job.layouts[index]
+    const {width,height}=layout.global
+    const dpi=job.dpi
+    const placements=job.placements.filter((p:any)=>p.sheet===index-1)
+    const marks=layout.layers.some((layer:any)=>layer.printMark)?markCorners(width,height,dpi):[]
+    const names=new Map<string,string>(job.units.map((unit:any)=>[unit.id,unit.name]))
+    // [TINIX] Scope reuse to the same renderer, verified assets and packed pieces.
+    // The requested inset and print-only overlays are applied after original geometry.
+    const originalKey=()=>sheetKey(job,layout,['original-cut-contours',placements])
+    const cacheKey=originalKey()
+    const cached=inset===undefined?undefined:artifacts.get(cacheKey)
+    let pieces:CutPiece[]
+    if(cached&&inset!==undefined){
+      pieces=offsetCutPieces(JSON.parse(cached.toString('utf8')),dpi,inset,names)
+    }else{
+      const options=await cutOptions(job,index)
+      const original=buildOriginalCutPieces(options,placements,names)
+      if(cacheKey&&cacheKey===originalKey())artifacts.set(cacheKey,Buffer.from(JSON.stringify(original)))
+      pieces=buildCutPieces(options,placements,inset,names,original)
+    }
+    const result={width,height,dpi,marks,pieces}
+    if(job.assembly)completed.set(key,result)
+    return result
+  })
+}
+function assemblyFor(job:any):Promise<ReturnType<typeof buildAssemblyGuide>>{
+  return oncePerJob(job,'assembly',async()=>{
+    if(job.guide)return job.guide
+    const pieces:CutPiece[]=[]
+    for(let index=1;index<job.layouts.length-1;index++){
+      const geometry=await geometryFor(job,index,job.inset)
+      pieces.push(...geometry.pieces)
+    }
+    job.guide=buildAssemblyGuide(job.layouts,job.units,pieces,job.dpi)
+    return job.guide
+  })
+}
+async function renderCut(job:any,index:number,inset:number|undefined,title:string){
+  if(inset!==undefined||job.assembly||job.validateGeometry){
+    const geometry=await geometryFor(job,index,inset)
+    return serializeCutSvg({...geometry,title},geometry.pieces.flatMap(piece=>piece.regions.flat())).svg
+  }
+  const result=buildCutSvg({...await cutOptions(job,index),title})
   if(!result.pieces)throw new Error('Không dò được mảnh nào trên tờ này')
   return result.svg
 }
