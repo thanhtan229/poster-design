@@ -127,7 +127,7 @@ async function preflight({ release, node, port, 'index-sha256': indexSha256, 'ma
     const rendererWarmup = await warmup(origin)
     assert.deepEqual(snapshot(cwd), before, 'Warmup changed persistent files in the isolated runtime')
     const materialV2Typography = fixture
-      ? await (await import('./lib/material-v2-font-preflight.mjs')).checkMaterialV2Fonts({ fixture, origin, service, cwd })
+      ? await (await import('./lib/material-v2-font-preflight.mjs')).checkMaterialV2Fonts({ fixture, origin, service, cwd, dist })
       : undefined
     return {
       status: materialV2Typography?.status ?? 'PASS', node: selected, origin, indexSha256,

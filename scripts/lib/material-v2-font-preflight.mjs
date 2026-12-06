@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 const production = 'http://127.0.0.1:7001'
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const importerPath = /^\/assets\/material-v2-editor-[A-Za-z0-9_-]+\.js$/
 const fonts = {
   Allura: '9c142b2e515832c0dfc4ff8b8ea18f40314943bf937b72e2b23c4661bac14cc6',
   'Cormorant Garamond': 'b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0',
@@ -78,7 +79,7 @@ async function seedFonts(cwd, rows) {
   }
 }
 
-async function render(archive, origin, service) {
+async function render(archive, origin, service, dist) {
   const require = createRequire(join(service, 'package.json'))
   const browser = await require('puppeteer').launch({ headless: true, protocolTimeout: 90000 })
   try {
@@ -94,6 +95,14 @@ async function render(archive, origin, service) {
     })
     await page.goto(origin + '/home', { waitUntil: 'domcontentloaded' })
     const picker = await page.waitForSelector('.top-nav input[accept=".zip,application/zip"]')
+    const importerResponses = []
+    page.on('response', response => {
+      const url = new URL(response.url())
+      if (url.origin === origin && !url.search && importerPath.test(url.pathname) &&
+          response.request().resourceType() === 'script') {
+        importerResponses.push(response)
+      }
+    })
     await picker.uploadFile(archive)
     try {
       await page.waitForSelector('#D04 .edit-text', { timeout: 25000 })
@@ -101,6 +110,17 @@ async function render(archive, origin, service) {
       const notice = await page.$eval('.el-message--error', el => el.textContent).catch(() => '')
       throw new Error('Material v2 import failed: ' + (notice || error.message))
     }
+    assert.equal(importerResponses.length, 1, 'Expected one importer bundle response from Chromium')
+    const loadedImporter = importerResponses[0]
+    assert.equal(loadedImporter.status(), 200, 'Importer bundle response status')
+    assert(!loadedImporter.fromCache() && !loadedImporter.fromServiceWorker(), 'Importer must be loaded from the QA service')
+    const path = new URL(loadedImporter.url()).pathname
+    const sha256 = sha(await loadedImporter.buffer())
+    const servedSha256 = sha(Buffer.from(await (await get(origin, path)).arrayBuffer()))
+    const buildSha256 = sha(await readFile(join(dist, path.slice(1))))
+    assert.equal(sha256, servedSha256, 'Chromium importer differs from the staged HTTP response')
+    assert.equal(sha256, buildSha256, 'Chromium importer differs from the selected build')
+    const importer = { path, sha256, servedSha256, buildSha256 }
     const layout = await page.evaluate(() =>
       JSON.parse(JSON.stringify(document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('widgetStore').dLayouts[0])))
     assert.equal(layout.layers.filter(layer => layer.type === 'w-text').length, 5)
@@ -130,13 +150,14 @@ async function render(archive, origin, service) {
       await new Promise(resolve => setTimeout(resolve, 100))
     }
     assert.equal(finished, 'done', JSON.stringify(finished) || 'Draw did not finish')
-    return Buffer.from(await page.screenshot({ clip: { x: 0, y: 0, width: 1800, height: 1800 } }))
+    const draw = Buffer.from(await page.screenshot({ clip: { x: 0, y: 0, width: 1800, height: 1800 } }))
+    return { draw, importer }
   } finally {
     await browser.close()
   }
 }
 
-export async function checkMaterialV2Fonts({ fixture, origin, service, cwd }) {
+export async function checkMaterialV2Fonts({ fixture, origin, service, cwd, dist }) {
   const archive = join(fixture, 'MATERIAL-V2-WINDOWS-QA-02', 'NHUNG_DIEU_ME_CAT_MATERIAL_V2_QA.zip')
   const zipSha256 = sha(await readFile(archive))
   assert.equal(zipSha256, '56f2be2c74cfe5cdae3e38807edebc5cd6f58e74bd022a37a912297cde4da94d', 'Bản 05 ZIP SHA-256')
@@ -147,7 +168,7 @@ export async function checkMaterialV2Fonts({ fixture, origin, service, cwd }) {
   const productionRows = await readProfiles(production)
   await seedFonts(cwd, productionRows)
   assert.deepEqual(await readProfiles(origin), productionRows, 'Staged font API differs from production')
-  const draw = await render(archive, origin, service)
+  const { draw, importer } = await render(archive, origin, service, dist)
   const catalogAfter = await catalog78()
   assert.deepEqual(catalogAfter, catalogBefore, 'Catalog #78 changed during preflight')
   const sharp = createRequire(join(service, 'package.json'))('sharp')
@@ -169,7 +190,7 @@ export async function checkMaterialV2Fonts({ fixture, origin, service, cwd }) {
   }
   return {
     ...evaluateMaterialV2Typography(results),
-    zipSha256, ownerDrawSha256, drawSha256: sha(draw), scalePercent: 100, threshold,
+    zipSha256, ownerDrawSha256, drawSha256: sha(draw), importer, scalePercent: 100, threshold,
     catalog78: { before: catalogBefore, after: catalogAfter },
     fontProfiles: productionRows.map(row => ({
       family: row.value, fontSha256: row.sha256, profileSha256: sha(row.technical), axes: row.profile.axes,
