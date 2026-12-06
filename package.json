@@ -26,6 +26,7 @@
     "v-build-hard": "cross-env NODE_ENV=production vue-tsc --noEmit && vite build",
     "lint": "eslint --ext .ts,.vue src",
     "tinix:test-ui": "node scripts/tinix-ui-test.cjs",
+    "tinix:test-ui:subject:live": "node scripts/tinix-selftest/subject-replacement-live.cjs",
     "tinix:normalize-fonts": "node scripts/tinix-normalize-fonts.mjs",
     "tinix:test-ui:selection": "node scripts/tinix-ui-test.cjs selection",
     "tinix:test-ui:menu": "node scripts/tinix-ui-test.cjs menu",

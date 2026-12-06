@@ -913,3 +913,11 @@ node scripts/tinix-a9-gui-check.mjs --app http://127.0.0.1:7033 `
 - [TINIX] Tái sử dụng đường xuất ráp đã dùng trong hồ sơ Windows Bản 05. `PrintBundle.vue`, khóa i18n và service xuất ảnh chuyển khoảng lùi SVG vào tác vụ xuất, rồi dùng đường cắt cuối để dựng nét đứt lùi 2 mm và đánh số trên nền/tờ cắt. Xem `docs/MATERIAL_V2_FORMAT.md` cho hợp đồng và tương thích.
 - [TINIX] `scripts/tinix-sample-draw-layers.mjs` chuẩn hóa các PNG ảnh độc lập bằng Draw 1× trên nền trong suốt. Tách ảnh và mask khi lấy mẫu slot, lưu SHA của PNG, thiết kế nguồn và frontend trong `sampling.json`. Bản PNG đã đúng kích thước giữ byte nguồn.
 - [TINIX] Khi tích hợp vào production, giữ chế độ chỉ xem trước trong hộp thoại Bộ in và trên canvas nền sạch, cờ lưu mẫu từ ZIP Material v2 cũ, chỗ dư cho chân chữ và cache contour gốc của bản Windows đang chạy. Bộ xếp vẫn áp cờ cắt ngoài ở cấp mảnh vật lý.
+
+## Viền SUBJECT khi thay ảnh
+
+- [TINIX] Editor lấy kiểu, độ dày và màu từ `subjectBorder` của từng ô khi thay ảnh. Các ô cũ dùng `templateBorderMm` nếu chưa có preset. Khung `subjectFrame` giữ vị trí neo.
+- `stickerBorder` lưu kiểu, màu, mm và nguồn PNG chưa viền. Viền cotton dùng tệp thớ tổng hợp `src/utils/tinix/assets/cotton-relief.png`. Gói dự án lưu cả ảnh viền lẫn nguồn để mở lại và sửa tiếp.
+- Trên mẫu có artwork SUBJECT đã ghép sẵn, editor lưu preset để áp lên lần thay ảnh tiếp theo.
+
+- [TINIX] Chạy `npm run tinix:test-ui:subject:live -- --app http://127.0.0.1:7001 --build <sha256-index> --archive <zip-A9> --out <thư-mục-mới>`. Thêm `--dist <dist>` để kiểm bản ứng viên với catalog chỉ đọc trước khi triển khai. Bài kiểm dùng bản sao #88 và PNG tổng hợp, thử cả preset cotton ngà 1 mm lẫn ô cũ 2,5 mm, buộc editor phục hồi hai PNG từ ZIP và đối chiếu SHA của Draw. Mọi thao tác ghi chỉ đến cổng QA trong bộ nhớ hoặc thư mục kết quả cục bộ.
