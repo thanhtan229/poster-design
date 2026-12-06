@@ -31,7 +31,7 @@
         </div>
         <ImageFramePanel v-if="dActiveElement" :key="dActiveElement.uuid" :image="dActiveElement" />
         <ImageEffectsPanel v-if="dActiveElement" :key="dActiveElement.uuid" :image="dActiveElement" />
-        <StickerBorderPanel v-if="dActiveElement && !dActiveElement.linkedPhotoId" :key="'sb' + dActiveElement.uuid" :image="dActiveElement" /><!-- [TINIX] viền trắng hình dán -->
+        <StickerBorderPanel v-if="dActiveElement && !dActiveElement.linkedPhotoId" :key="'sb' + dActiveElement.uuid" :image="dActiveElement" /><!-- [TINIX] viền hình dán -->
         <ImageRecolorPanel v-if="dActiveElement && canRecolor(dActiveElement)" :key="recolorKey" :image="dActiveElement" /><!-- [TINIX] đổi màu chính ảnh PNG phẳng -->
         <container-wrap @change="changeContainer" />
         <div class="slide-wrap">

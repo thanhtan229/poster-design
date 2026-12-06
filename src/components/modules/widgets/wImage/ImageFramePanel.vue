@@ -10,7 +10,7 @@
  <button @click="center">Căn giữa ảnh</button><button @click="fit">{{$t('tinix.ui.photoFrame.reset_crop')}}</button>
  </template>
  <label>Vai trò ảnh<select aria-label="Vai trò ảnh" :value="role" @change="roleEvent"><option value="main">Ảnh chính — nhận ảnh thay thế</option><option value="subject">{{$t('tinix.ui.subjectFill.role')}}</option><option value="linked">Nền liên kết</option><option value="decoration">Ảnh trang trí</option></select></label>
- <label v-if="role==='subject'">{{$t('tinix.ui.subjectFill.border_mm')}}<input :aria-label="$t('tinix.ui.subjectFill.border_mm')" type="number" min="0" max="8" step="0.5" :value="image.templateBorderMm ?? 0" @change="setBorderMm(Number(($event.target as HTMLInputElement).value))"></label>
+ <!-- [TINIX] The adjacent border panel edits the SUBJECT preset and rendered PNG together. -->
  <p v-if="role==='subject'">{{$t('tinix.ui.subjectFill.role_hint')}}</p>
  <label v-if="role==='linked'||choosingLink">Khung chính<select aria-label="Khung ảnh liên kết" :value="image.linkedPhotoId||''" @change="link(($event.target as HTMLSelectElement).value)"><option value="" disabled>Chọn khung ảnh chính…</option><option v-for="w in sources" :key="w.uuid" :value="w.uuid">{{w.layerName||w.name||'Ảnh chính'}}</option></select></label>
  <p v-if="role==='linked'">Dùng ảnh của khung chính; giữ cách căn và hiệu ứng riêng.</p>
@@ -48,8 +48,6 @@ function changeRole(value:string){message.value='';choosingLink.value=false;if(v
  commit()
 }
 function link(id:string){if(!sources.value.some(w=>w.uuid===id))return;begin();props.image.linkedPhotoId=id;props.image.slot=false;props.image.fit='cover';choosingLink.value=false;message.value='';commit()}
-// [TINIX] bề dày viền dùng khi tự tách nền ảnh đưa vào khung tách nền
-function setBorderMm(mm:number){begin();props.image.templateBorderMm=Math.max(0,Math.min(8,Number.isFinite(mm)?Math.round(mm*2)/2:0));commit()}
 function detach(){begin();freeze();props.image.slot=false;commit()}
 </script>
 <style scoped>.frame-panel{display:flex;flex-direction:column;gap:9px;padding:12px 0;font-size:12px}.frame-panel p{margin:0;color:#64748b;line-height:1.5}.frame-panel label{display:flex;flex-direction:column;gap:5px}.frame-panel button,.frame-panel select{padding:7px;border:1px solid #cbd5e1;border-radius:4px;background:white;font:inherit}.mode-buttons{display:flex;gap:5px}.frame-panel .edit-photo{background:#f97316;border-color:#ea580c;color:white;font-weight:600}.frame-panel .edit-photo[aria-pressed=true]{background:#fff7ed;color:#c2410c}.mode-buttons button[aria-pressed=true]{background:#e0f2fe;border-color:#0284c7;color:#075985}.frame-panel [role=alert]{color:#b45309}</style>
