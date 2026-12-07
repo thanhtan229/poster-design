@@ -316,7 +316,13 @@ module.exports = async function handDrawn(browser, artifactDir, testName) {
       await renamed.click()
     } else {
       await page.type(library + ' form input', 'Hand-drawn')
+      const searched = page.waitForResponse(response => {
+        const url = new URL(response.url())
+        return response.ok() && url.pathname === '/design/material' && url.searchParams.get('search') === 'Hand-drawn'
+      })
       await page.keyboard.press('Enter')
+      await searched
+      await page.waitForSelector(card, { visible: true })
       await drag(page, await center(page, card), await center(page, '#F01'), true)
     }
 
