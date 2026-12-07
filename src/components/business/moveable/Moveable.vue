@@ -19,6 +19,7 @@ import useCtrlMarquee from './CtrlMarquee'
 import { storeToRefs } from 'pinia'
 import { useCanvasStore, useControlStore, useWidgetStore, useForceStore } from '@/store'
 import { photoEdit } from '@/utils/tinix/photo-frame' // [TINIX]
+import { dismissInkPrintSuggestion, suggestInkPrintSurface } from '@/utils/tinix/hand-drawn-print-surface' // [TINIX]
 
 const widgetStore = useWidgetStore()
 const controlStore = useControlStore()
@@ -316,6 +317,7 @@ onMounted(() => {
 
   moveable
   .on('dragStart', ({ inputEvent, stop }) => {
+    dismissInkPrintSuggestion() // [TINIX]
     if (!dActiveElement.value) return
     const image = dActiveElement.value as any
     if (image.type === 'w-image' && image.fit === 'cover' && photoEdit.uuid === image.uuid) { stop(); return } // [TINIX] đang chỉnh ảnh trong khung thì không kéo khung
@@ -347,7 +349,7 @@ onMounted(() => {
     target!.style.top = `${top}px`
     holdPosition = { left, top }
   })
-  .on('dragEnd', ({ inputEvent }) => {
+  .on('dragEnd', ({ inputEvent, isDrag }) => { // [TINIX]
     // console.log('onDragEnd', inputEvent)
     // TODO 清理mouseevent
     widgetStore.setMouseEvent(null)
@@ -357,6 +359,7 @@ onMounted(() => {
     inputEvent.preventDefault()
     // console.log(this.holdPosition, inputEvent.pageX, inputEvent.pageY)
     if (holdPosition) {
+      const dropped = dActiveElement.value
       widgetStore.updateWidgetData({
         uuid: dActiveElement.value?.uuid || "",
         key: 'left',
@@ -380,6 +383,7 @@ onMounted(() => {
       // })
 
       holdPosition = null // important
+      if (isDrag && dropped && dSelectWidgets.value.length <= 1) void suggestInkPrintSurface(dropped.uuid) // [TINIX]
     }
   })
   // .on('keyUp', (e) => {

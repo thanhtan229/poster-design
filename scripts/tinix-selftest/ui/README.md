@@ -23,6 +23,8 @@ one headless browser process.
 | `npm run tinix:test-ui:undo` | Bulk-removal patches, delete-all undo/redo, feedback and quick undo |
 | `npm run tinix:test-ui -- library` | Paginated asset search, white mask thumbnails, live text editing |
 | `npm run tinix:test-ui -- image-frame` | Double-click editing, drag and crop gestures, fit, undo and frame roles |
+| `npm run tinix:test-ui -- hand-drawn --case=library-to-print` | Windows QA for Sticker insertion, surface confirmation, project reopening, JPG, assembly list and outer cut SVG |
+| `npm run tinix:test-ui -- hand-drawn --case=renamed-sticker-click` | Windows QA for renaming a Hand-drawn Sticker, clicking to insert it and reopening the design with F02 still assigned |
 | `npm run tinix:test-ui` | All six groups, including image-frame |
 
 Run multiple groups or one case without running unrelated checks:
@@ -37,6 +39,19 @@ npm run tinix:test-ui -- --help
 ```
 
 `undo --case=removals` is a fast Node test and needs no running application.
+
+The optional Hand-drawn cases read the installed **Hand-drawn · Trái tim** Sticker
+from localhost port 7001. It builds the branch's editor and serves it with the
+print service on a separate loopback port, with a fresh SQLite database and two generated photo slots. It
+mirrors the installed Sticker metadata and PNG into the temporary library.
+The renamed Sticker case seeds an explicit collection field in the isolated
+library and edits only the display title through the library UI. Both cases
+save and reopen the project ZIP in the editor. The print case also downloads
+the print ZIP. Screenshots, results and extracted print files go to
+`.runtime/ui-tests/hand-drawn-*/`.
+For release QA, set `TINIX_HAND_DRAWN_QA_DIST` to the already built frontend
+directory before running both cases. Each receipt reports the SHA-256 of the
+index served by the isolated environment.
 
 ## Organization
 

@@ -56,6 +56,7 @@ import LibraryItemMenu from '@/components/business/library/LibraryItemMenu.vue'
 import LibraryInfoDialog from '@/components/business/library/LibraryInfoDialog.vue'
 import { LIBRARY_CHANGED } from '@/utils/tinix/library-api'
 import { assetDisplayName, prepareLibraryDrag, useLibrarySearch } from '@/utils/tinix/library-search'
+import { isHandDrawnLibraryAsset } from '@/utils/tinix/hand-drawn-library' // [TINIX]
 import '@/components/business/library/asset-library.less'
 import api from '@/api'
 import DragHelper from '@/common/hooks/dragHelper'
@@ -173,6 +174,7 @@ async function selectItem(item: TGetListData) {
     setting.isContainer = true
   }
   if (libraryRef) setting.libraryRef = libraryRef // [TINIX]
+  if (isHandDrawnLibraryAsset(item)) setting.materialCollection = 'hand-drawn' // [TINIX]
   const name = assetDisplayName(item)
   if (name) setting.layerName = name // [TINIX] Keep the library name in the layer panel.
   widgetStore.addWidget(setting)
