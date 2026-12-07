@@ -11,6 +11,7 @@
         <icon-item-select label="" :data="iconList" @finish="alignAction" />
       </div>
       <LibraryPanel v-if="dActiveElement?.type && dActiveElement.uuid !== '-1'" v-show="!showGroupCombined" /><!-- [TINIX] lưu lớp/nhóm đang chọn về thư viện -->
+      <InkPrintSurface :active="!showGroupCombined" /><!-- [TINIX] Hand-drawn print assignment -->
       <component :is="dActiveElement?.type + '-style'" v-show="!showGroupCombined" v-if="dActiveElement?.type" />
     </div>
     <div v-show="activeTab === 1" class="layer-wrap">
@@ -27,6 +28,7 @@ import iconItemSelect, { TIconItemSelectData } from '../settings/iconItemSelect.
 import { ref, watch } from 'vue';
 import { usePanelResize } from '@/utils/tinix/panel-resize' // [TINIX]
 import LibraryPanel from '@/components/business/library/LibraryPanel.vue' // [TINIX]
+import InkPrintSurface from '@/components/business/ai-assistant/InkPrintSurface.vue' // [TINIX]
 // import { useSetupMapGetters } from '@/common/hooks/mapGetters';
 import { useControlStore, useGroupStore, useWidgetStore } from '@/store';
 import { storeToRefs } from 'pinia';

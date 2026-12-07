@@ -1,5 +1,13 @@
 # TinixPoster — hiệu ứng ảnh và nền liên kết
 
+## Bề mặt in của Hand-drawn
+
+[TINIX] Sau khi kéo nét Hand-drawn, editor so alpha của nét với ảnh, lề khung và giấy bên dưới theo thứ tự vẽ. Phép dò dùng phép biến đổi của canvas, mask và phần ảnh đã crop. Bóng xem trước bị loại khỏi các bề mặt. Các vùng thuộc cùng cụm in được tính chung. Nếu cụm có độ phủ cao nhất khác cụm hiện tại, editor hiện nút chuyển, danh sách bề mặt và nút giữ.
+
+Trong **Thiết lập → Bề mặt in**, chọn bề mặt hoặc **In trên nền trang**, rồi xác nhận. Editor ghi `printGroup` và `printRole` vào nhóm nét và lớp con trong cùng một bước hoàn tác. Bộ in ưu tiên tên và vai trò của mảnh mang nét. Dữ liệu nhận diện Hand-drawn đến từ `materialInkSource.id` theo quy ước `Hnn_…` có sẵn trong Material v2.
+
+[TINIX] Khi chèn Sticker Hand-drawn, editor nhận diện bộ qua metadata `collection` hoặc tiền tố tên hiển thị bộ sưu tập `Hand-drawn · …` trong catalog cũ. Cả bấm và kéo thả đều lưu `materialCollection` trên lớp mới. Thả nét trên một khung ảnh tạo lớp riêng để người dùng chọn bề mặt in.
+
 ## Kiểm tra tự động trên GitHub
 
 [TINIX] Workflow `.github/workflows/tinix-ci.yml` chạy trên PR vào `main` và sau mỗi lần cập nhật `main`. Runner Ubuntu dùng Node 24, cài phụ thuộc từ hai lockfile và chạy lint, kiểm kiểu Vue/service, Vite build và `npm run tinix:test`. Bộ test dùng dữ liệu tạm và bao gồm xuất lại cùng tờ JPG sau HTTP 408. Các bài cần trình duyệt dùng Chrome cài sẵn trên runner để tương thích với sandbox của Ubuntu 24.04. Xem kết quả ở tab **Checks** của PR.

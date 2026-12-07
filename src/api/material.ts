@@ -40,6 +40,7 @@ export type TGetListData = {
   imgUrl: string
   name?: string // [TINIX] legacy display name
   libraryCategory?: string
+  collection?: string // [TINIX] Optional asset collection metadata.
   _libraryRef?: { kind: 'material'; cate: string; url: string }
 }
 

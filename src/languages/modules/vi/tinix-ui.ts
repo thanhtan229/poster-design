@@ -1,5 +1,20 @@
 // [TINIX] Chuỗi giao diện của code TinixPoster (Trợ lý AI, lưu thành mẫu...). Tạo bằng công cụ trích xuất; sửa tay được.
 export default {
+  // [TINIX] Hand-drawn print surface picker.
+  inkPrint: {
+    title: 'Bề mặt in',
+    current: 'Đang in tại đây',
+    page: 'In trên nền trang',
+    photo: 'Ảnh {name}',
+    rim: 'Lề Polaroid {name}',
+    drop: 'Nét vẽ vừa được thả trên {name}.',
+    move: 'Chuyển sang {name}',
+    choose: 'Chọn bề mặt khác',
+    keep: 'Giữ {name}',
+    apply: 'Xác nhận đổi bề mặt',
+    underInk: 'Bề mặt dưới nét vẽ',
+    other: 'Các bề mặt khác',
+  },
   visualFont: {
     reviewTitle:'Duyệt và chỉnh font',reviewHint:'Đối chiếu ảnh mẫu với chữ render cùng nội dung. Chuyển ứng viên bằng nút hoặc phím ←/→. Điều chỉnh chỉ áp dụng sau khi xác nhận; đánh giá gần giống không xác minh font gốc.',
     previewLoading:'Đang tải bản chữ xem thử…',livePreview:'Chữ render đang duyệt',previous:'Trước',next:'Sau',zoom:'Phóng xem',weight:'Độ đậm',italic:'Nghiêng',tracking:'Giãn chữ (%)',resetAdjustments:'Khôi phục thông số',

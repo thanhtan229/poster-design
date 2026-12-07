@@ -6,7 +6,8 @@ import type { TdWidgetData } from '@/store/design/widget'
 type Point = Pick<DOMPoint, 'x' | 'y'>
 const maskImages = new WeakMap<HTMLElement, { src: string; image: HTMLImageElement }>()
 
-function localPoint(el: HTMLElement, screen: Point, canvas: HTMLElement) {
+// [TINIX] Share the canvas-to-screen geometry with print-surface alpha sampling.
+export function screenMatrix(el: HTMLElement, canvas: HTMLElement) {
   let transform = new DOMMatrix()
   for (let node: HTMLElement | null = el; node; node = node.parentElement) {
     const style = getComputedStyle(node).transform
@@ -15,11 +16,13 @@ function localPoint(el: HTMLElement, screen: Point, canvas: HTMLElement) {
   }
   const bounds = el.getBoundingClientRect()
   // Each affine transform sends the box center to the center of its screen bounds.
-  const linear = new DOMMatrix([transform.a, transform.b, transform.c, transform.d, 0, 0])
-  const point = linear.inverse().transformPoint(new DOMPoint(
-    screen.x - (bounds.left + bounds.right) / 2, screen.y - (bounds.top + bounds.bottom) / 2,
-  ))
-  return { x: point.x + el.offsetWidth / 2, y: point.y + el.offsetHeight / 2 }
+  return new DOMMatrix([transform.a, transform.b, transform.c, transform.d,
+    (bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2,
+  ]).translate(-el.offsetWidth / 2, -el.offsetHeight / 2)
+}
+
+function localPoint(el: HTMLElement, screen: Point, canvas: HTMLElement) {
+  return screenMatrix(el, canvas).inverse().transformPoint(new DOMPoint(screen.x, screen.y))
 }
 
 function rasterAlpha(img: HTMLImageElement, u: number, v: number) {

@@ -1,4 +1,8 @@
 /** Pure production planner shared by editor and server. Coordinates remain document pixels. */
+// [TINIX] Older Material archives identify independently editable ink by its source ID.
+export function isHandDrawnInk(layer: { materialCollection?: string; materialInkSource?: { id?: string } }) {
+ return layer.materialCollection === 'hand-drawn' || /^H\d+_/i.test(layer.materialInkSource?.id || '')
+}
 export type PrintUnit={id:string;name:string;raised:boolean;cutOuterOnly?:boolean;previewOnly?:boolean;ids:string[];bounds:{x:number;y:number;width:number;height:number}}
 // Giới hạn xuất: khớp MAX_SIDE_PX / MAX_PIXELS ở src/utils/tinix/units.ts. Không import units.ts vì file này dùng chung với server (units.ts kéo theo vue).
 const MAX_SIDE=12000
@@ -54,7 +58,11 @@ export function printUnits(source:any[], reserveFontOverhang = false):PrintUnit[
  for(const w of visible){const root=rootOf(w); const key=String(root.printGroup||root.uuid);if(!groups.has(key))groups.set(key,[]);groups.get(key)!.push(w)}
  const units:PrintUnit[]=[]
  groups.forEach((members,id)=>{
-  const roots=members.filter(w=>!byId.has(String(w.parent))); const primary=roots.find(w=>w.printRole)||roots[0]||members[0]
+  const roots=members.filter(w=>!byId.has(String(w.parent)))
+  // [TINIX] Assigning ink to another piece preserves the carrier's identity even when the ink is earlier in the stack.
+  const first=roots.find(w=>w.printRole)||roots[0]||members[0]
+  const primary=isHandDrawnInk(first) ? roots.find(w=>!isHandDrawnInk(w)&&w.printRole===first.printRole) ||
+   roots.find(w=>!isHandDrawnInk(w)) || first : first
   let x=Infinity; let y=Infinity; let right=-Infinity; let bottom=-Infinity
   for(const w of roots){
    // printInset: số px đệm TRONG SUỐT ở mỗi cạnh của lớp ảnh (chỗ chứa bóng/viền); hộp cắt chỉ tính phần nhìn thấy để xếp tiết kiệm giấy.

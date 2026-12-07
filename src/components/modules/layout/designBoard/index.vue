@@ -96,6 +96,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { getTarget } from '@/common/methods/target'
 import { openPhotoEditFromCanvas } from '@/utils/tinix/photo-frame' // [TINIX]
 import { photoBehindTransparentPaper } from '@/utils/tinix/photo-double-click'
+import { isHandDrawnLibraryAsset } from '@/utils/tinix/hand-drawn-library' // [TINIX]
 import setWidgetData from '@/common/methods/DesignFeatures/setWidgetData'
 import { applyImageSource } from '@/utils/tinix/photo-source' // [TINIX]
 import { fillSubjectFrame, isSubjectFrame } from '@/utils/tinix/subject-fill' // [TINIX] khung tách nền
@@ -255,6 +256,7 @@ async function drop(e: MouseEvent) {
   // e.stopPropagation()
   e.preventDefault()
   let { data: item, type } = JSON.parse(JSON.stringify(widgetStore.selectItem))
+  const handDrawn = item?.value && isHandDrawnLibraryAsset(item.value) // [TINIX]
   // 清除临时数据
   widgetStore.setSelectItem({})
   // store.commit('selectItem', {})
@@ -264,7 +266,8 @@ async function drop(e: MouseEvent) {
     return
   }
   // A single photo dropped on a marked slot replaces that slot before auto-layout handling.
-  if (type === 'image' && item?.value && (!Array.isArray(item.value.group) || item.value.group.length === 1)) {
+  // [TINIX] Hand-drawn material is an independent overlay even when dropped over a photo slot.
+  if (type === 'image' && item?.value && !handDrawn && (!Array.isArray(item.value.group) || item.value.group.length === 1)) {
     const canvas = document.getElementById(props.pageDesignCanvasId)
     const bounds = canvas?.getBoundingClientRect()
     const inCanvas = bounds && e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom
@@ -331,7 +334,7 @@ async function drop(e: MouseEvent) {
   // const half = { x: (this.dDragInitData.offsetX * this.dZoom) / 100, y: (this.dDragInitData.offsetY * this.dZoom) / 100 }
   setting.left = (lost ? lostX - half.x : e.layerX - half.x) * (100 / dZoom.value)
   setting.top = (lost ? lostY - half.y : e.layerY - half.y) * (100 / dZoom.value)
-  if (lost && type === 'image') {
+  if (lost && type === 'image' && !handDrawn) { // [TINIX] An ink drop also bypasses legacy image replacement.
     // 如果不从画布加入，且不是图片类型，则判断是否加入到svg中
     const target = await getTarget(eventTarget)
     if (!target) return
