@@ -104,6 +104,21 @@ def copy_editor_metadata(row, source):
         flag = source["cutOuterOnly"]
         require(not preview and row["role"] != "background" and type(flag) is bool, f"{code}: invalid cutOuterOnly")
         row["cutOuterOnly"] = flag
+    if "subjectSampleOf" in source:
+        owner = source["subjectSampleOf"]
+        require(row["role"] in ("material", "typography") and isinstance(owner, str)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", owner), f"{code}: invalid subjectSampleOf")
+        row["subjectSampleOf"] = owner
+    if "subjectBorder" in source:
+        preset = source["subjectBorder"]
+        require(row["role"] == "subject" and isinstance(preset, dict)
+                and set(preset) == {"style", "mm", "color"}, f"{code}: invalid subjectBorder fields")
+        style, mm, color = preset["style"], preset["mm"], preset["color"]
+        require(style in ("none", "solid", "cotton") and type(mm) in (int, float)
+                and 0 <= mm <= 15 and (style == "none") == (mm == 0)
+                and isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color), f"{code}: invalid subjectBorder")
+        require("borderMm" not in source or mm == source["borderMm"], f"{code}: conflicting border widths")
+        row["subjectBorder"] = {**preset, "color": color.lower()}
     if "liveText" not in source:
         return
 
@@ -261,9 +276,17 @@ def export(args, studio):
             row["original"] = package.add(f"{code}-original.png", art_path.read_bytes())
         if role == "subject":
             row["replacementBox"] = box
-            row["borderMm"] = record.get("borderMm", 0.9)
+            if "subjectBorder" not in row or "borderMm" in record:
+                row["borderMm"] = record.get("borderMm", 0.9)
         studio.place(preview, sprite, target)
         rows.append(row)
+    carrier = next((row for row in rows if row["role"] == "subject"), None)
+    for row in rows:
+        if owner := row.get("subjectSampleOf"):
+            require(carrier and owner == carrier["id"], f'{row["id"]}: unknown sample subject')
+            require(row.get("previewOnly") or (carrier["printRole"] == row["printRole"] == "raised"
+                    and row.get("printGroup") == carrier.get("printGroup", owner)),
+                    f'{row["id"]}: sample ink must print on its subject')
     manifest = {"format": "tinix-material", "version": 2,
                 "page": rect(0, 0, *size), "layers": rows, "sourceSha256": digest(comp.read_bytes())}
     manifest["page"] = {"width": size[0], "height": size[1], "dpi": dpi}

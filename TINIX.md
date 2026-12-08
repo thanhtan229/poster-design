@@ -929,3 +929,7 @@ node scripts/tinix-a9-gui-check.mjs --app http://127.0.0.1:7033 `
 - Trên mẫu có artwork SUBJECT đã ghép sẵn, editor lưu preset để áp lên lần thay ảnh tiếp theo.
 
 - [TINIX] Chạy `npm run tinix:test-ui:subject:live -- --app http://127.0.0.1:7001 --build <sha256-index> --archive <zip-A9> --out <thư-mục-mới>`. Thêm `--dist <dist>` để kiểm bản ứng viên với catalog chỉ đọc trước khi triển khai. Bài kiểm dùng bản sao #88 và PNG tổng hợp, thử cả preset cotton ngà 1 mm lẫn ô cũ 2,5 mm, buộc editor phục hồi hai PNG từ ZIP và đối chiếu SHA của Draw. Mọi thao tác ghi chỉ đến cổng QA trong bộ nhớ hoặc thư mục kết quả cục bộ.
+
+## Material v2 · SUBJECT mẫu và thay ảnh
+
+[TINIX] Manifest v2 chuyển `subjectBorder` đến ô thay ảnh và gắn các lớp phụ vào SUBJECT qua `subjectSampleOf`. Editor và Draw dùng cùng quy tắc với bộ lập tờ in. Thay ảnh giữ các lớp phụ trong dự án, đồng thời bỏ chúng khỏi bản dựng và các cụm in. Undo khôi phục trạng thái ảnh mẫu. Gói chỉ có `borderMm` giữ viền trắng như trước. Xem `docs/MATERIAL_V2_FORMAT.md` để biết cách khai báo.

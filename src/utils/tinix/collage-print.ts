@@ -13,15 +13,26 @@ export function canExportCollagePrint(page: { collage?: unknown; materialArchive
  return Boolean(page.collage) || page.materialArchiveCollage === true
 }
 
-type PrintTreeLayer = { uuid: string; parent?: string; printPreviewOnly?: true }
+type PrintTreeLayer = {
+ uuid: string; parent?: string; printPreviewOnly?: true
+ subjectSample?: boolean; subjectSampleOf?: string; templateRole?: string
+}
+
+// [TINIX] Dependent artwork follows the prepared sample state restored by Undo.
+export function inactiveSubjectSampleIds(layers: readonly PrintTreeLayer[]): Set<string> {
+ const samples = new Set(layers.filter(layer=>layer.templateRole==='subject'&&layer.subjectSample===true).map(layer=>layer.uuid))
+ return new Set(layers.filter(layer=>layer.subjectSampleOf&&!samples.has(layer.subjectSampleOf)).map(layer=>layer.uuid))
+}
 
 // [TINIX] Exclude the entire subtree even when descendants precede their parent in layer order.
 export function previewOnlyIds(layers: readonly PrintTreeLayer[]): Set<string> {
+ return excludedSubtrees(layers, layers.filter(layer=>layer.printPreviewOnly === true).map(layer=>layer.uuid))
+}
+
+function excludedSubtrees(layers: readonly PrintTreeLayer[], pending: string[]): Set<string> {
  const excluded = new Set<string>()
  const children = new Map<string, string[]>()
- const pending: string[] = []
  for (const layer of layers) {
-  if (layer.printPreviewOnly === true) pending.push(layer.uuid)
   if (layer.parent && layer.parent !== '-1') {
    const siblings = children.get(layer.parent) || []
    siblings.push(layer.uuid)
@@ -38,14 +49,17 @@ export function previewOnlyIds(layers: readonly PrintTreeLayer[]): Set<string> {
 }
 
 export function productionPrintLayers<T extends PrintTreeLayer>(layers: readonly T[]): T[] {
- const excluded=previewOnlyIds(layers)
+ // [TINIX] A sample-dependent group can own separate render layers.
+ const excluded=excludedSubtrees(layers,[...inactiveSubjectSampleIds(layers), ...layers.filter(layer=>layer.printPreviewOnly===true).map(layer=>layer.uuid)])
  return layers.filter(layer=>!excluded.has(layer.uuid))
 }
 
 // [TINIX] Keep preview-only layers editable without allowing them to affect the physical print units.
 export function printDialogUnits(layers:any[]):PrintUnit[]{
  const excluded=previewOnlyIds(layers)
- const previews=layers.filter(layer=>excluded.has(layer.uuid)).map(layer=>({...layer,printPreviewOnly:undefined}))
+ const inactive=excludedSubtrees(layers,[...inactiveSubjectSampleIds(layers)])
+ const previews=layers.filter(layer=>excluded.has(layer.uuid)&&!inactive.has(layer.uuid))
+  .map(layer=>({...layer,printPreviewOnly:undefined,subjectSampleOf:undefined}))
  return [...printUnits(layers,true),...printUnits(previews,true).map(unit=>({...unit,id:'preview:'+unit.id,previewOnly:true}))]
 }
 
