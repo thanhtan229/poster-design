@@ -1,5 +1,6 @@
 import { unzip } from './material-v2/unzip'
 import { materialPngHeader, requireStaticMaterialPng, scanMaterialAtlas } from './material-v2/material-archive-png'
+import { MAX_STICKER_MM, type StickerPreset } from './sticker-style'
 
 export type MaterialV2Box = { x: number; y: number; width: number; height: number }
 export type MaterialV2Asset = { path: string; sha256: string }
@@ -26,6 +27,8 @@ export type MaterialV2Layer = {
   original?: MaterialV2Asset
   replacementBox?: MaterialV2Box
   borderMm?: number
+  subjectBorder?: StickerPreset
+  subjectSampleOf?: string
   printRole?: 'base' | 'raised'
   printGroup?: string
   cutOuterOnly?: boolean
@@ -74,6 +77,15 @@ function matching(value: unknown, pattern: RegExp, name: string): string {
 
 function digest(value: unknown, name: string) {
   return matching(value, /^[0-9a-f]{64}$/, name + ' SHA-256')
+}
+
+// [TINIX] The border preset applies to future replacements of the prepared art.
+function readSubjectBorder(value: unknown): StickerPreset {
+  const { style, mm, color } = object(value, 'subjectBorder', ['style', 'mm', 'color'])
+  if (style !== 'none' && style !== 'solid' && style !== 'cotton') fail('Invalid subjectBorder style')
+  if (typeof mm !== 'number' || !Number.isFinite(mm) || mm < 0 || mm > MAX_STICKER_MM ||
+      (style === 'none') !== (mm === 0)) fail('Invalid subjectBorder mm')
+  return { style, mm, color: matching(color, /^#[0-9a-f]{6}$/i, 'subjectBorder color').toLowerCase() }
 }
 
 function box(value: unknown, page: MaterialV2Page, name: string): MaterialV2Box {
@@ -176,7 +188,8 @@ function readManifest(raw: unknown) {
   const inkIds = new Set<string>()
   const layers = fields.layers.map((rawLayer): MaterialV2Layer => {
     const data = object(rawLayer, 'layer', ['id', 'role', 'z', 'box', 'asset'],
-      ['photo', 'ink', 'original', 'replacementBox', 'borderMm', 'printRole', 'backingId', 'photoMask', 'previewOnly', 'liveText', 'printGroup', 'cutOuterOnly'])
+      ['photo', 'ink', 'original', 'replacementBox', 'borderMm', 'subjectBorder', 'subjectSampleOf',
+        'printRole', 'backingId', 'photoMask', 'previewOnly', 'liveText', 'printGroup', 'cutOuterOnly'])
     const id = matching(data.id, layerId, 'layer ID')
     const z = integer(data.z, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, id + ' z-order')
     if (ids.has(id) || orders.has(z)) fail('Duplicate layer ID or z-order: ' + id)
@@ -186,7 +199,7 @@ function readManifest(raw: unknown) {
     if (!roles.includes(role)) fail('Unsupported role for ' + id)
     if (Object.hasOwn(data, 'photo') !== (role === 'frame') || Object.hasOwn(data, 'ink') !== (role === 'typography') ||
         Object.hasOwn(data, 'replacementBox') !== (role === 'subject') ||
-        (Object.hasOwn(data, 'borderMm') && role !== 'subject') ||
+        ((Object.hasOwn(data, 'borderMm') || Object.hasOwn(data, 'subjectBorder')) && role !== 'subject') ||
         (Object.hasOwn(data, 'original') && role === 'background') ||
         Object.hasOwn(data, 'backingId') !== (role === 'mounted-photo') ||
         Object.hasOwn(data, 'photoMask') !== (role === 'mounted-photo')) fail('Invalid role fields: ' + id)
@@ -216,6 +229,10 @@ function readManifest(raw: unknown) {
       if (typeof data.cutOuterOnly !== 'boolean' || role === 'background' || layer.previewOnly) fail('Invalid ' + id + ' cutOuterOnly')
       layer.cutOuterOnly = data.cutOuterOnly
     }
+    if (Object.hasOwn(data, 'subjectSampleOf')) {
+      if (role !== 'material' && role !== 'typography') fail('Invalid sample-dependent role: ' + id)
+      layer.subjectSampleOf = matching(data.subjectSampleOf, layerId, id + ' subjectSampleOf')
+    }
     if (role === 'background' && (placed.x !== 0 || placed.y !== 0 || placed.width !== page.width || placed.height !== page.height)) {
       fail('Background must fill the page')
     }
@@ -242,16 +259,27 @@ function readManifest(raw: unknown) {
     if (role === 'subject') {
       layer.replacementBox = box(data.replacementBox, page, id + ' replacement box')
       if (Object.hasOwn(data, 'borderMm')) {
-        if (typeof data.borderMm !== 'number' || !Number.isFinite(data.borderMm) || data.borderMm < 0 || data.borderMm > 15) {
+        if (typeof data.borderMm !== 'number' || !Number.isFinite(data.borderMm) || data.borderMm < 0 || data.borderMm > MAX_STICKER_MM) {
           fail('Invalid subject borderMm')
         }
         layer.borderMm = data.borderMm
+      }
+      if (Object.hasOwn(data, 'subjectBorder')) {
+        layer.subjectBorder = readSubjectBorder(data.subjectBorder)
+        if (layer.borderMm !== undefined && layer.borderMm !== layer.subjectBorder.mm) fail('Conflicting subject border widths')
       }
     }
     if (Object.hasOwn(data, 'original')) layer.original = ref(data.original, id + ' original', 'source')
     return layer
   })
   const ordered = [...layers].sort((left, right) => left.z - right.z)
+  const subject = ordered.find(layer => layer.role === 'subject')
+  for (const layer of ordered) {
+    if (!layer.subjectSampleOf) continue
+    if (layer.subjectSampleOf !== subject?.id) fail('Unknown sample subject: ' + layer.id)
+    if (!layer.previewOnly && (subject.printRole !== 'raised' || layer.printRole !== 'raised' ||
+        layer.printGroup !== (subject.printGroup ?? subject.id))) fail('Sample ink must print on its subject: ' + layer.id)
+  }
   const usedBackings = new Set<string>()
   for (const layer of ordered) {
     if (layer.role !== 'mounted-photo') continue

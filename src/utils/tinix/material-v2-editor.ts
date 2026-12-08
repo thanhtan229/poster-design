@@ -36,6 +36,7 @@ function printUnit(row: MaterialV2Layer, id?: string) {
     ...(row.printRole ? { printRole: row.printRole } : {}),
     ...(printGroup ? { printGroup } : {}),
     ...(row.cutOuterOnly !== undefined ? { cutOuterOnly: row.cutOuterOnly } : {}),
+    ...(row.subjectSampleOf ? { subjectSampleOf: row.subjectSampleOf } : {}), // [TINIX]
   }
 }
 
@@ -103,7 +104,8 @@ export function buildMaterialV2Layout(pack: MaterialV2Package, assetUrl: AssetUr
         slot: true,
         templateRole: 'subject',
         subjectSample: true, // [TINIX] The archive already supplies the prepared subject artwork.
-        templateBorderMm: row.borderMm ?? 0,
+        templateBorderMm: row.subjectBorder?.mm ?? row.borderMm ?? 0,
+        ...(row.subjectBorder ? { subjectBorder: row.subjectBorder } : {}), // [TINIX]
         subjectFrame: { left: anchor.x, top: anchor.y, width: anchor.width, height: anchor.height },
       }]
     }
