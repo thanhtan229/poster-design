@@ -256,8 +256,8 @@ async function main() {
         const data = typeof template.data === 'string' ? JSON.parse(template.data) : template.data
         layout = Array.isArray(data) ? data[0] : data?.page && Array.isArray(data.widgets) ? { global: data.page, layers: data.widgets } : data
       } else if (kind === 'collage') {
-        const data = await json(base, '/api/tinix/collage-templates')
-        layout = data.list.find(item => Number(item.id) === id)?.data
+        // [TINIX] lấy đúng một mẫu theo id: danh sách đầy đủ có thể vượt giới hạn chuỗi khi catalog lớn
+        layout = (await json(base, `/api/tinix/collage-templates/${id}`))?.data
         if (!layout) throw new Error('Collage template not found')
       } else throw new Error('kind must be standard or collage')
       const issues = validate(layout)
@@ -340,7 +340,7 @@ async function main() {
     }
     case 'status':
       check(options, [])
-      await json(base, '/api/tinix/collage-templates')
+      await json(base, '/api/tinix/collage-templates?lite=1')
       result = { service: 'available', url: base, birefnet: 'not tested', renderer: 'not tested' }
       break
     case 'templates list': {
@@ -348,7 +348,7 @@ async function main() {
       const kind = options.kind || 'standard'
       if (kind === 'collage') {
         if (options.page || options['page-size']) throw new Error('Pagination is not supported for collage templates')
-        result = await json(base, '/api/tinix/collage-templates')
+        result = await json(base, '/api/tinix/collage-templates?lite=1') // [TINIX] danh sách gọn: preview thay cho data
       } else if (kind === 'standard') {
         const page = options.page ? positive(options.page, 'page') : 1
         const size = options['page-size'] ? positive(options['page-size'], 'page-size') : 20
@@ -362,9 +362,8 @@ async function main() {
       const id = positive(options.id, 'id'), kind = options.kind || 'standard'
       if (kind === 'standard') result = await json(base, `/design/temp?type=0&id=${id}`)
       else if (kind === 'collage') {
-        const data = await json(base, '/api/tinix/collage-templates')
-        result = data.list.find(item => Number(item.id) === id)
-        if (!result) throw new Error('Collage template not found')
+        result = await json(base, `/api/tinix/collage-templates/${id}`) // [TINIX] theo id, không tải cả danh sách
+        if (!result || !result.id) throw new Error('Collage template not found')
       } else throw new Error('kind must be standard or collage')
       break
     }

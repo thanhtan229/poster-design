@@ -9,7 +9,7 @@
   <!-- [TINIX] trình bày giống mẫu thiết kế thường: chỉ ảnh xem trước, bấm vào ảnh để dùng; thao tác hiện khi rê chuột -->
   <div class="tpl-masonry">
    <div v-for="t in shown" :key="t.id" class="tpl-tile" :title="tileTitle(t)" @click="useTemplate(t)">
-    <CollagePreview :layout="t.data" />
+    <CollagePreview :layout="t.preview || t.data" /><!-- [TINIX] danh sách gọn: preview = ảnh nhúng thu nhỏ -->
     <span class="tpl-badge">{{ $t('tinix.ui.collageTab.badge') }}</span>
     <span class="tpl-slots">{{ $t('tinix.ui.photoAuto.n_anh', { n: Math.max(1, t.photo_slots || 0) }) }}</span>
     <!-- [TINIX] cùng bộ nút với thẻ mẫu thường (imgWaterFall.vue): Nhóm · Xóa. Sửa = bấm mẫu để mở, chỉnh, Tệp → Lưu đè mẫu (tên = ô tên thanh trên) -->
@@ -51,9 +51,11 @@ function groupNames(t:any){const by=new Map((props.allGroups||[]).map(g=>[g.id,g
 // [TINIX] tìm theo tên hoặc đúng mã số mẫu
 function nameOrIdMatch(t:any,kw:string){return !kw||String(t.name).toLowerCase().includes(kw)||String(t.id)===kw}
 const shown=computed(()=>templates.value.filter(t=>inGroup(t)&&photosOk(t)&&nameOrIdMatch(t,(props.search ?? localSearch.value).trim().toLowerCase())))
-async function load(){try{const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-templates`);if(!r.ok)throw new Error('Không tải được mẫu');templates.value=(await r.json()).list}catch(e:any){message.value=e.message}}
+async function load(){try{const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-templates?lite=1`);if(!r.ok)throw new Error('Không tải được mẫu');templates.value=(await r.json()).list}catch(e:any){message.value=e.message}}
+// [TINIX] danh sách gọn không kèm dữ liệu đầy đủ: lấy theo từng mẫu khi mở
+async function fullData(id:number){const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-templates/${id}`);if(!r.ok)throw new Error((await r.json()).message||'Không tải được mẫu');return (await r.json()).data}
 async function useTemplate(t:any){
- try{if(await openTemplateOnCanvas(t.data,t.name,{kind:'collage',id:t.id,name:t.name,version:t.version})){ElMessage.success(i18n.global.t('tinix.ui.collageTab.opened',{name:t.name}));fetch(`${config.SCREEN_URL}/api/tinix/template-used`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({kind:'collage',id:t.id})}).catch(()=>undefined)}}
+ try{const data=t.data||await fullData(t.id);if(await openTemplateOnCanvas(data,t.name,{kind:'collage',id:t.id,name:t.name,version:t.version})){ElMessage.success(i18n.global.t('tinix.ui.collageTab.opened',{name:t.name}));fetch(`${config.SCREEN_URL}/api/tinix/template-used`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({kind:'collage',id:t.id})}).catch(()=>undefined)}}
  catch(e:any){ElMessage.error(e.message)}
 }
 async function removeTemplate(t:any){

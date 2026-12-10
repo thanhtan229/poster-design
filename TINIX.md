@@ -929,3 +929,10 @@ node scripts/tinix-a9-gui-check.mjs --app http://127.0.0.1:7033 `
 - Trên mẫu có artwork SUBJECT đã ghép sẵn, editor lưu preset để áp lên lần thay ảnh tiếp theo.
 
 - [TINIX] Chạy `npm run tinix:test-ui:subject:live -- --app http://127.0.0.1:7001 --build <sha256-index> --archive <zip-A9> --out <thư-mục-mới>`. Thêm `--dist <dist>` để kiểm bản ứng viên với catalog chỉ đọc trước khi triển khai. Bài kiểm dùng bản sao #88 và PNG tổng hợp, thử cả preset cotton ngà 1 mm lẫn ô cũ 2,5 mm, buộc editor phục hồi hai PNG từ ZIP và đối chiếu SHA của Draw. Mọi thao tác ghi chỉ đến cổng QA trong bộ nhớ hoặc thư mục kết quả cục bộ.
+
+## Danh sách mẫu cắt dán dạng gọn `?lite=1` (2026-12-10)
+- Sự cố: `GET /api/tinix/collage-templates` trả dữ liệu đầy đủ của mọi mẫu (ảnh nhúng base64) trong một chuỗi JSON. Ở 17 mẫu chuỗi đã ~525 triệu ký tự, sát giới hạn chuỗi V8 (~537 triệu); thêm mẫu thứ 18 (~21,5 MB) làm service báo `Invalid string length` (500) và trang chủ không tải được mẫu nào. Trình duyệt cũng không parse nổi chuỗi cỡ đó.
+- `service/src/tinix/collagePreview.ts` (mới) + `collageTemplates.ts`: `GET /api/tinix/collage-templates?lite=1` trả thông tin thẻ (không có `data`) kèm `preview`: bố cục giữ nguyên, ảnh nhúng ≥ 24.000 ký tự thu nhỏ theo trang 320 px (WebP), bỏ `global.record` (ảnh duyệt A9 ~7 MB mỗi mẫu). Bộ nhớ đệm theo (id, version, updated_at); chỉ đọc `data` từ DB khi chưa có đệm. Đo với 18 mẫu: 546 MB → 5,9 MB; lần đầu sau khởi động ~14 giây, sau đó ~0,7 giây.
+- `TemplateLibrary.vue`: tải danh sách gọn, thẻ dựng từ `preview`; bấm mẫu mới lấy dữ liệu đầy đủ qua `GET /:id`.
+- `scripts/tinix-cli.mjs`: `templates get --kind collage` và `drafts … --kind collage` lấy theo `GET /:id`; `status` và `templates list --kind collage` dùng `?lite=1` (kết quả có `preview` thay cho `data`).
+- Không có `lite`: route cũ giữ nguyên cho script khác (vẫn sẽ lỗi khi catalog vượt giới hạn; dùng `/:id` hoặc `?lite=1`).
