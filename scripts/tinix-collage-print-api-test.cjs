@@ -13,13 +13,25 @@ const base=process.env.TINIX_APP_URL||'http://127.0.0.1:7001'
  for(const w of layout.layers.filter(w=>w.printRole==='raised')){const placed=snapshot.slice(1,-1).flatMap(p=>p.layers).find(x=>x.uuid===w.uuid);assert(placed);assert.equal(placed.width,w.width);assert.equal(placed.height,w.height)}
  db.prepare('update designs set data=? where id=?').run(JSON.stringify([{...layout,layers:[]}]),id)
  const again=await(await fetch(base+`/api/tinix/collage-print/${job.id}/data`)).json();assert.equal(again.data,data.data,'Export snapshot must not follow later edits')
+ // [TINIX] A renderer receives exactly its own sheet from the frozen snapshot.
+ const sheetUrl=base+`/api/tinix/collage-print/${job.id}/sheet`
+ for(let i=0;i<snapshot.length;i++){
+  const sheet=await fetch(`${sheetUrl}/${i}`);assert.equal(sheet.status,200);assert.deepEqual(await sheet.json(),snapshot[i])
+ }
+ for(const invalid of [-1,'0.5',snapshot.length])assert.equal((await fetch(`${sheetUrl}/${invalid}`)).status,404)
  db.prepare('update designs set data=? where id=?').run(JSON.stringify([layout]),id);db.close()
  for(let i=0;i<job.names.length;i++){
   const r=await fetch(base+`/api/tinix/collage-print/${job.id}/image/${i}`),bytes=Buffer.from(await r.arrayBuffer());assert.equal(r.status,200,bytes.toString().slice(0,200))
   const m=await sharp(bytes).metadata();assert.equal(m.format,'jpeg');assert.equal(m.width,job.widths[i]);assert.equal(m.height,job.heights[i]);assert.equal(m.density,300)
   fs.writeFileSync('.runtime/'+job.names[i],bytes)
  }
+ // [TINIX] Finishing the renderer keeps the JPG available for the approval flow.
+ assert.equal((await fetch(base+`/api/tinix/collage-print/${job.id}/finish`,{method:'POST'})).status,204)
+ const kept=await fetch(base+`/api/tinix/collage-print/${job.id}/image/0`)
+ assert.equal(kept.headers.get('X-Tinix-Print-Cache'),'job')
+ assert.deepEqual(Buffer.from(await kept.arrayBuffer()),fs.readFileSync('.runtime/'+job.names[0]))
  const released=await fetch(base+`/api/tinix/collage-print/${job.id}`,{method:'DELETE'});assert.equal(released.status,200)
  assert.equal((await fetch(base+`/api/tinix/collage-print/${job.id}/data`)).status,404)
+ assert.equal((await fetch(`${sheetUrl}/0`)).status,404)
  console.log(JSON.stringify({pass:true,designId:id,files:job.names,cutSheets:job.names.length-2,dpi:job.dpi,snapshotImmutable:true}))
 })().catch(e=>{console.error(e);process.exitCode=1})

@@ -35,19 +35,21 @@ export default class PreLoad {
     })
   }
   public doms() {
-    return new Promise<void>((resolve) => {
-      const work = () => {
-        if (this.i < this.arr.length) {
-          (this.arr[this.i] as HTMLImageElement).complete && this.i++
-          setTimeout(() => {
-            work()
-          }, 100)
-        } else {
+    // [TINIX] Wait for pending images together. The caller checks for failures.
+    return Promise.all((this.arr as HTMLImageElement[]).map((image) => {
+      if (image.complete) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        const finish = () => {
+          image.removeEventListener('load', finish)
+          image.removeEventListener('error', finish)
           resolve()
         }
-      }
-      work()
-    })
+        image.addEventListener('load', finish)
+        image.addEventListener('error', finish)
+        // The image can finish between the first check and listener registration.
+        if (image.complete) finish()
+      })
+    }))
   }
   /** 判断是否加载svg */
   public svgs() {

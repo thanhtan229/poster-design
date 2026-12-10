@@ -16,6 +16,7 @@ import type { RenderRegion } from '../utils/download-single' // [TINIX]
 import {preflightPrint} from './printPreflight'
 import {archiveApprovedPrint} from './approvedPrints'
 import {createPrintArtifactCache, printArtifactKey} from './printArtifactCache' // [TINIX]
+import {createPrintBrowser} from './printBrowser'
 const sharp=require('sharp')
 const router=express.Router(),jobs=new Map<string,any>()
 const artifacts=createPrintArtifactCache()
@@ -37,7 +38,13 @@ function oncePerJob<T>(job:any,key:string,build:()=>Promise<T>):Promise<T>{
  pending.set(key,work)
  return work
 }
-function dispose(id:string){const job=jobs.get(id);if(job)for(const file of Object.values(job.images||{}) as string[])try{fs.unlinkSync(file)}catch(_){};jobs.delete(id)}
+function dispose(id:string){
+ const job=jobs.get(id)
+ jobs.delete(id)
+ if(!job)return
+ for(const file of Object.values(job.images||{}) as string[])try{fs.unlinkSync(file)}catch(_){}
+ return job.browser?.dispose()
+}
 function lookup(id:string){const job=jobs.get(id);if(!job||job.expires<Date.now()){dispose(id);throw new Error('Bộ xuất đã hết hạn. Hãy xuất lại.')}return job}
 router.post('/api/tinix/collage-preview',(req:any,res:any)=>{
  try{
@@ -124,28 +131,57 @@ router.post('/api/tinix/collage-print', async(req:any,res:any)=>{
   const issues=await preflightPrint({...data[index],layers:productionPrintLayers(data[index].layers)}) // [TINIX]
   if(issues.some(i=>i.severity==='error'))return res.status(400).json({message:'Cần sửa lỗi trước khi xuất.',issues})
   if(plan.layouts.length>52)throw new Error('Bộ xuất vượt 50 tờ cắt. Hãy kiểm tra kích thước các cụm.')
-  const id=crypto.randomBytes(16).toString('hex');jobs.set(id,{...plan,designId:Number(req.body.designId),title:saved.title,options,inset,validateGeometry:Object.prototype.hasOwnProperty.call(options,'svgInsetMm'),assembly:options.assemblyGuide===true,images:{},expires:Date.now()+30*60*1000})
+  const id=crypto.randomBytes(16).toString('hex');jobs.set(id,{...plan,designId:Number(req.body.designId),title:saved.title,options,inset,validateGeometry:Object.prototype.hasOwnProperty.call(options,'svgInsetMm'),assembly:options.assemblyGuide===true,images:{},expires:Date.now()+30*60*1000,browser:createPrintBrowser()})
   res.json({id,issues,names:plan.names,widths:plan.layouts.map((l:any)=>l.global.width),heights:plan.layouts.map((l:any)=>l.global.height),dpi:plan.dpi,packing:plan.packing,packingMode:plan.packingMode,retained:plan.retained})
  }catch(e){res.status(400).json({message:(e as Error).message})}
 })
 router.get('/api/tinix/collage-print/:id/data',(req:any,res:any)=>{
  try{res.json({data:JSON.stringify(lookup(req.params.id).layouts)})}catch(e){res.status(404).json({message:(e as Error).message})}
 })
+// [TINIX] Render and trim consumers read only the requested sheet from the job snapshot.
+router.get('/api/tinix/collage-print/:id/sheet/:index', (req: any, res: any) => {
+ try {
+  const job = lookup(req.params.id)
+  const index = Number(req.params.index)
+  const sheet = Number.isSafeInteger(index) && index >= 0 ? job.layouts[index] : undefined
+  if (!sheet) return res.status(404).json({ message: 'Tờ in không hợp lệ' })
+  return res.set('Cache-Control', 'no-store').json(sheet)
+ } catch (error) {
+  return res.status(404).json({ message: (error as Error).message })
+ }
+})
+// [TINIX] A dropped render response releases Chromium while retaining sheets for retry.
+router.use('/api/tinix/collage-print/:id', (req: any, res: any, next: any) => {
+ const job = jobs.get(req.params.id)
+ if (job?.browser && req.method === 'GET' && /^\/(image\/|cut\/|assembly$)/.test(req.path)) {
+  res.once('close', () => { if (!res.writableFinished) void job.browser.close() })
+  res.once('finish', () => { if (res.statusCode === 408) void job.browser.close() })
+ }
+ next()
+})
 // [TINIX] The list stays available even for individual pieces without room for a mark.
 router.get('/api/tinix/collage-print/:id/assembly',async(req:any,res:any)=>{
+ let job
  try{
-  const job=lookup(req.params.id)
+  job=lookup(req.params.id)
   if(!job.assembly)throw new Error('Bộ xuất chưa bật sơ đồ ráp.')
   res.json({rows:(await assemblyFor(job)).rows})
- }catch(e){res.status(400).json({message:(e as Error).message})}
+ }catch(e){await job?.browser?.close();res.status(400).json({message:(e as Error).message})}
 })
-router.delete('/api/tinix/collage-print/:id',(req:any,res:any)=>{dispose(req.params.id);res.json({ok:true})})
+// [TINIX] Release Chrome after the final SVG/JPG while keeping the snapshot and files for approval.
+router.post('/api/tinix/collage-print/:id/finish', async (req: any, res: any) => {
+ try { await lookup(req.params.id).browser?.close(); res.sendStatus(204) }
+ catch (error) { res.status(404).json({ message: (error as Error).message }) }
+})
+router.delete('/api/tinix/collage-print/:id',async(req:any,res:any)=>{await dispose(req.params.id);res.json({ok:true})})
 router.post('/api/tinix/collage-print/:id/approve',(req:any,res:any)=>{
  try{if(req.body.operatorReviewed!==true||req.body.customerApproved!==true)throw new Error('Cần xác nhận riêng người làm đã xem file và khách đã duyệt.');const job=lookup(req.params.id);const id=archiveApprovedPrint(job,req.params.id,String(req.body.note||'').trim().slice(0,1000));res.json({id})}catch(e){res.status(400).json({message:(e as Error).message})}
 })
 router.get('/api/tinix/collage-print/:id/image/:index',async(req:any,res:any)=>{
+ let job: any
  try{
-  const job=lookup(req.params.id),index=Number(req.params.index),layout=job.layouts[index]
+  job=lookup(req.params.id)
+  const index=Number(req.params.index),layout=job.layouts[index]
   if(!Number.isInteger(index)||!layout)throw new Error('Tờ in không hợp lệ')
   if(job.images[index])return res.setHeader('X-Tinix-Print-Cache','job').type('jpeg').sendFile(job.images[index])
   const produced=await oncePerJob(job,'jpg:'+index,async()=>{
@@ -155,19 +191,24 @@ router.get('/api/tinix/collage-print/:id/image/:index',async(req:any,res:any)=>{
    const key=sheetKey(job,layout,settings)
    const reused=artifacts.get(key)
    const jpeg=reused||await renderJpeg(job,layout,req.params.id,index,req,directory,overlay)
-   if(!reused&&key===sheetKey(job,layout,settings))artifacts.set(key,jpeg)
    if(jobs.get(req.params.id)!==job)throw new Error('Bộ xuất đã hết hạn. Hãy xuất lại.')
+   if(!reused&&key===sheetKey(job,layout,settings))artifacts.set(key,jpeg)
    // Each job owns a complete set of JPG files for approval and cleanup.
    const cached=path.join(directory,req.params.id+'-'+index+'.jpg');fs.writeFileSync(cached,jpeg);job.images[index]=cached
    return {jpeg,reused:!!reused}
   })
-  if(!res.headersSent)res.setHeader('X-Tinix-Print-Cache',produced.reused?'hit':'miss').type('jpeg').send(produced.jpeg)
- }catch(e){if(!res.headersSent)res.status(500).json({message:(e as Error).message,issues:(e as any).issues||[]})}
+  if (job.options?.renderCuts !== true && Object.keys(job.images).length === job.layouts.length) await job.browser?.close()
+  if(!res.headersSent&&!res.destroyed)res.setHeader('X-Tinix-Print-Cache',produced.reused?'hit':'miss').type('jpeg').send(produced.jpeg)
+ }catch(e){await job?.browser?.close();if(!res.headersSent&&!res.destroyed)res.status(500).json({message:(e as Error).message,issues:(e as any).issues||[]})}
 })
+// [TINIX] Render JPGs and cut-mask passes with the parent bundle's browser.
+function queuePrintCapture(job: any, url: string, options: any, sign: string) {
+ return job.browser ? job.browser.run(saveScreenshot, url, options, sign) : queueRun(saveScreenshot, url, options, sign)
+}
 async function renderJpeg(job:any,layout:any,id:string,index:number,req:any,directory:string,overlay?:Buffer){
  const sign=crypto.randomBytes(16).toString('hex'),temporary=path.join(directory,sign+'.png');req._queueSign=sign
  try{
-  await queueRun(saveScreenshot,`${drawLink}?exportJob=${id}&index=${index}&hq=1`,{width:layout.global.width,height:layout.global.height,path:temporary,prevent:true,
+  await queuePrintCapture(job,`${drawLink}?exportJob=${id}&index=${index}&hq=1`,{width:layout.global.width,height:layout.global.height,path:temporary,prevent:true,
    allowTextFontOverhang:layout.global.materialArchiveCollage===true},sign) // [TINIX]
   const image=sharp(temporary).flatten({background:'#ffffff'}).toColourspace('srgb')
   if(overlay)image.composite([{input:overlay,top:0,left:0}])
@@ -182,14 +223,16 @@ async function renderRaw(job:any,layout:any){
  const temporary=path.join(directory,sign+'.png')
  jobs.set(tmpId,{layouts:[layout],names:['tam.png'],dpi:job.dpi,images:{},expires:Date.now()+10*60*1000})
  try{
-  await queueRun(saveScreenshot,`${drawLink}?exportJob=${tmpId}&index=0&hq=1`,{width:layout.global.width,height:layout.global.height,path:temporary,prevent:true,
+  await queuePrintCapture(job,`${drawLink}?exportJob=${tmpId}&index=0&hq=1`,{width:layout.global.width,height:layout.global.height,path:temporary,prevent:true,
    allowTextFontOverhang:layout.global.materialArchiveCollage===true},sign) // [TINIX]
   return await sharp(temporary).removeAlpha().raw().toBuffer({resolveWithObject:true})
  }finally{dispose(tmpId);try{fs.unlinkSync(temporary)}catch(_){} }
 }
 router.get('/api/tinix/collage-print/:id/cut/:index',async(req:any,res:any)=>{
+ let job: any
  try{
-  const job=lookup(req.params.id),index=Number(req.params.index)
+  job=lookup(req.params.id)
+  const index=Number(req.params.index)
   if(!Number.isInteger(index)||index<1||index>job.layouts.length-2)throw new Error('Không phải tờ chi tiết cắt')
   const separateInset=parseSvgInset(req.query.inset)
   if(Number.isNaN(separateInset))throw new Error('Khoảng lùi phải từ 0 đến 5 mm')
@@ -206,13 +249,13 @@ router.get('/api/tinix/collage-print/:id/cut/:index',async(req:any,res:any)=>{
    const key=sheetKey(job,layout,settings)
    const reused=artifacts.get(key)
    const svg=reused||Buffer.from(await renderCut(job,index,inset,title))
-   if(!reused&&key===sheetKey(job,layout,settings))artifacts.set(key,svg)
    if(jobs.get(req.params.id)!==job)throw new Error('Bộ xuất đã hết hạn. Hãy xuất lại.')
+   if(!reused&&key===sheetKey(job,layout,settings))artifacts.set(key,svg)
    job.cuts[cacheKey]=svg
    return {svg,reused:!!reused}
   })
-  res.setHeader('X-Tinix-Print-Cache',produced.reused?'hit':'miss').type('image/svg+xml').send(produced.svg)
- }catch(e){if(!res.headersSent)res.status(500).json({message:(e as Error).message})}
+  if(!res.headersSent&&!res.destroyed)res.setHeader('X-Tinix-Print-Cache',produced.reused?'hit':'miss').type('image/svg+xml').send(produced.svg)
+ }catch(e){await job?.browser?.close();if(!res.headersSent&&!res.destroyed)res.status(500).json({message:(e as Error).message})}
 })
 // [TINIX] Derive alpha before adding print-only guide marks.
 async function cutOptions(job:any,index:number):Promise<CutSvgOptions>{

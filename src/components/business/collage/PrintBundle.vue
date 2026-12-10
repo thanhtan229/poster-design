@@ -4,7 +4,8 @@
   <p>{{ t(assemblyGuide ? 'tinix.ui.printLaser.assemblyIntro' : 'tinix.ui.printLaser.bundleIntro') }}</p>
   <fieldset :disabled="running">
    <p><b>Tất cả JPG cùng khổ {{ (canvas.dPage.width*25.4/(canvas.dPage.dpi||300)).toFixed(1) }} × {{ (canvas.dPage.height*25.4/(canvas.dPage.dpi||300)).toFixed(1) }} mm</b> · {{ canvas.dPage.width }} × {{ canvas.dPage.height }} px. Tự thêm tờ cùng khổ khi thiếu chỗ.</p>
-   <label>Lề <input v-model.number="margin" type="number" min="0" max="100" /> mm</label><label>Khoảng cách <input v-model.number="gap" type="number" min="0" max="100" /> mm</label>
+   <label>Lề <input v-model.number="margin" type="number" min="0" max="100" step="any" @change="commitDimensions" @blur="commitDimensions" @keydown.enter.prevent="commitDimensions" /> mm</label>
+   <label>Khoảng cách <input v-model.number="gap" type="number" min="0" max="100" step="any" @change="commitDimensions" @blur="commitDimensions" @keydown.enter.prevent="commitDimensions" /> mm</label>
    <!-- [TINIX] Prefer previous positions when they fit without extra sheets. -->
    <label><input v-model="retainPositions" type="checkbox" /> {{ t('tinix.ui.trimReview.retainPositions') }}</label>
    <label><input v-model="laserSvg" type="checkbox" /> {{ $t('tinix.ui.printLaser.svg') }}</label><label><input v-model="marks" type="checkbox" /> {{ $t('tinix.ui.printLaser.marks') }}</label>
@@ -94,7 +95,7 @@
   </fieldset>
   <p v-if="archivedId" class="saved-approval">Đã lưu bản khách duyệt. Có thể tải lại trong mục Bản khách đã duyệt dù thiết kế thay đổi.</p>
   <p>In JPG ở kích thước thật / 100%, tắt tự co vừa trang. File ảnh hoàn thiện dùng gửi khách duyệt và đối chiếu lắp ráp.</p>
-  <template #footer><el-button :disabled="running" @click="open=false">Đóng</el-button><el-button type="primary" :disabled="running||!!errorBeforeExport" :loading="running" @click="exportBundle">Kiểm tra và tạo ảnh xem trước</el-button><el-button v-if="files.length" type="success" :disabled="running||stale||!approved" @click="download">Tải bộ JPG (ZIP)</el-button></template>
+  <template #footer><el-button v-if="exporting" :disabled="canceling" @click="cancelBundle">{{ $t('common.cancel') }}</el-button><el-button v-else :disabled="running" @click="open=false">Đóng</el-button><el-button type="primary" :disabled="running||!!errorBeforeExport" :loading="running" @click="exportBundle">Kiểm tra và tạo ảnh xem trước</el-button><el-button v-if="files.length" type="success" :disabled="running||stale||!approved" @click="download">Tải bộ JPG (ZIP)</el-button></template>
  </el-dialog>
 </template>
 <script setup lang="ts">
@@ -121,6 +122,15 @@ async function archive(){
  try{const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${activeJob.value}/approve`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operatorReviewed:true,customerApproved:true,note:approvalNote.value})});const data=await r.json();if(!r.ok)throw new Error(data.message);archivedId.value=data.id;window.dispatchEvent(new Event('tinix:approved-prints-changed'))}catch(e:any){failure.value=e.message}finally{running.value=false}
 }
 const margin=ref(10); const gap=ref(5)
+// [TINIX] Invalidate approval on input, but plan sheets only with committed dimensions.
+const plannedDimensions = ref({ marginMm: margin.value, gapMm: gap.value })
+const dimensionsPending = computed(() => margin.value !== plannedDimensions.value.marginMm || gap.value !== plannedDimensions.value.gapMm)
+const dimensionsValid = computed(() => [margin.value, gap.value].every(value => Number.isFinite(value) && value >= 0 && value <= 100))
+function commitDimensions() {
+ if (dimensionsPending.value && dimensionsValid.value) {
+  plannedDimensions.value = { marginMm: margin.value, gapMm: gap.value }
+ }
+}
 const retainPositions=ref(true)
 let previousPacking:{design:string;pageIndex:number;packing:PrintPacking}|undefined
 const packingStats=ref<{mode:string;retained:number;rebuilt:number;sheets:number}>()
@@ -139,7 +149,9 @@ function reviewPiece(id:string){
  window.dispatchEvent(new CustomEvent(CUT_REVIEW_EVENT,{detail:{id,limit:cutLimit.value}}))
 }
 const t=(k:string,p?:any)=>i18n.global.t(k,p) as string
-const options=computed(()=>({marginMm:margin.value,gapMm:gap.value,marks:marks.value||laserSvg.value,svgInsetMm:svgInset.value,assemblyGuide:assemblyGuide.value}))
+const printFlags = computed(() => ({ marks: marks.value || laserSvg.value, svgInsetMm: svgInset.value, assemblyGuide: assemblyGuide.value }))
+const options = computed(() => ({ marginMm: margin.value, gapMm: gap.value, ...printFlags.value }))
+const planningOptions = computed(() => ({ ...plannedDimensions.value, ...printFlags.value }))
 const files=ref<Array<{name:string;blob:Blob;url:string}>>([]); const issues=ref<Array<{severity:string;message:string}>>([]); const approved=ref(false); const previewSignature=ref('')
 const previews=computed(()=>files.value.filter(file=>Boolean(file.url))) // [TINIX]
 const trimRows=ref<TrimRow[]>([])
@@ -147,7 +159,15 @@ const trimComplete=ref(false)
 const trimStats=ref<Awaited<ReturnType<typeof inspectPrintTrim>>['stats']>()
 const bundleStats=ref<{ jpg:number; svg:number; totalJpg:number; totalSvg:number; milliseconds:number }>()
 const intentional=ref<string[]>([])
-let trimController:AbortController|undefined
+// [TINIX] A single signal protects the whole export, including checks after an awaited response.
+let exportController: AbortController | undefined
+const exporting = ref(false)
+const canceling = ref(false)
+function cancelBundle() {
+ canceling.value = true
+ exportController?.abort()
+ releaseJob()
+}
 function trimPriority(row:TrimRow){
  if(row.status==='overflow'&&!intentional.value.includes(row.id))return 3
  if(row.status==='unknown')return 2
@@ -163,11 +183,21 @@ const shownIssues=computed(()=>{
  return issues.value.filter(issue=>issue.severity!=='warning'||!measured.has(issue.message))
 })
 const signature=computed(()=>JSON.stringify({pageIndex:canvas.dCurrentPage,page:canvas.dPage,layers:store.dWidgets,options:options.value,laserSvg:laserSvg.value,checkCuts:checkCuts.value,cutLimit:cutLimit.value,retainPositions:retainPositions.value}))
-const stale=computed(()=>signature.value!==previewSignature.value)
-watch(signature,()=>{approved.value=false;customerApproved.value=false;intentional.value=[]})
-function clearFiles(){trimController?.abort();for(const file of files.value)if(file.url)URL.revokeObjectURL(file.url);files.value=[];assemblyRows.value=[];cutRows.value=[];trimRows.value=[];trimComplete.value=false;trimStats.value=undefined;bundleStats.value=undefined;packingStats.value=undefined;intentional.value=[];approved.value=false;customerApproved.value=false;archivedId.value='';releaseJob()}
+// [TINIX] Track the snapshot during generation and review, without serializing idle edits.
+const trackingPreview = ref(false)
+const stale = computed(() => !previewSignature.value || signature.value !== previewSignature.value)
+watch(() => trackingPreview.value ? signature.value : null, () => {
+ approved.value = false
+ customerApproved.value = false
+ intentional.value = []
+})
+function clearFiles(){
+ trackingPreview.value = false
+ previewSignature.value = ''
+ for(const file of files.value)if(file.url)URL.revokeObjectURL(file.url);files.value=[];assemblyRows.value=[];cutRows.value=[];trimRows.value=[];trimComplete.value=false;trimStats.value=undefined;bundleStats.value=undefined;packingStats.value=undefined;intentional.value=[];approved.value=false;customerApproved.value=false;archivedId.value='';releaseJob()
+}
 watch(open,v=>{if(!v){clearFiles();issues.value=[];failure.value=''}})
-onBeforeUnmount(clearFiles)
+onBeforeUnmount(() => { exportController?.abort(); clearFiles() })
 async function download(){if(stale.value||!approved.value||running.value)return;running.value=true;try{downloadBlob(await zipImages(files.value),`${(props.title||'cat-dan').replace(/[<>:"/\\|?*]/g,'-')}-bo-in.zip`);open.value=false}catch(e:any){failure.value=e.message}finally{running.value=false}}
 const units=computed(()=>printDialogUnits(store.dWidgets)) // [TINIX]
 // [TINIX] Persist the same flag consumed by the shared print planner.
@@ -183,29 +213,50 @@ function setRole(unit: PrintUnit, role: string) {
  store.updateDWidgets()
  failure.value = ''
 }
-const planning=computed(()=>{try{return {plan:planCollagePrint({global:canvas.dPage,layers:store.dWidgets},options.value),error:''}}catch(e:any){return {plan:null,error:e.message}}})
-const errorBeforeExport=computed(()=>planning.value.error||(Number.isNaN(parseSvgInset(svgInset.value))?t('tinix.ui.printLaser.insetInvalid'):'')||(checkCuts.value&&(!Number.isFinite(cutLimit.value)||cutLimit.value<1||cutLimit.value>10)?t('tinix.ui.cutReadiness.invalid'):''))
+const planning=computed(()=>{try{return {plan:planCollagePrint({global:canvas.dPage,layers:store.dWidgets},planningOptions.value),error:''}}catch(e:any){return {plan:null,error:e.message}}})
+const errorBeforeExport = computed(() => {
+ if (!dimensionsValid.value) return t('tinix.ui.printLaser.dimensionsInvalid')
+ if (Number.isNaN(parseSvgInset(svgInset.value))) return t('tinix.ui.printLaser.insetInvalid')
+ if (checkCuts.value && (!Number.isFinite(cutLimit.value) || cutLimit.value < 1 || cutLimit.value > 10)) return t('tinix.ui.cutReadiness.invalid')
+ return dimensionsPending.value ? '' : planning.value.error
+})
 const error=computed(()=>errorBeforeExport.value||failure.value)
-const summary=computed(()=>running.value?progress.value:planning.value.plan?`${planning.value.plan.units.filter(u=>u.raised).length} mảnh cắt · ${planning.value.plan.names.length-2} tờ cắt · ${canvas.dPage.dpi||300} DPI`:'')
+const summary = computed(() => {
+ if (running.value) return progress.value
+ if (!dimensionsValid.value) return ''
+ if (dimensionsPending.value) return t('tinix.ui.printLaser.dimensionsPending')
+ const plan = planning.value.plan
+ return plan ? `${plan.units.filter(u=>u.raised).length} mảnh cắt · ${plan.names.length-2} tờ cắt · ${canvas.dPage.dpi||300} DPI` : ''
+})
 async function exportBundle(){
- if(running.value)return;running.value=true;failure.value='';clearFiles();issues.value=[]
+ if(running.value||!dimensionsValid.value)return
+ commitDimensions()
+ running.value=true;failure.value='';clearFiles();issues.value=[]
+ exporting.value = true
+ const review = new AbortController()
+ exportController = review
+ const signal = (timeout: number) => AbortSignal.any([review.signal, AbortSignal.timeout(timeout)])
  const started=performance.now()
  try{
   const plan=planning.value.plan
   if(!plan||errorBeforeExport.value)throw new Error(errorBeforeExport.value)
-  const captured=signature.value; const pageIndex=canvas.dCurrentPage; const id=await props.saveDesign();if(!id)throw new Error('Không lưu được thiết kế')
+  const captured=signature.value
+  trackingPreview.value = true
+  const pageIndex=canvas.dCurrentPage; const id=await props.saveDesign();if(!id)throw new Error('Không lưu được thiết kế')
+  review.signal.throwIfAborted()
+  const renderCuts = laserSvg.value || checkCuts.value
   const previous=retainPositions.value&&previousPacking?.design===String(id)&&previousPacking.pageIndex===pageIndex?previousPacking.packing:undefined
-  const response=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({designId:id,pageIndex,options:options.value,previousPacking:previous})})
+  const response=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({designId:id,pageIndex,options:{...options.value,renderCuts},previousPacking:previous})})
   const job=await response.json();issues.value=job.issues||[];if(!response.ok)throw new Error(job.message||'Không chuẩn bị được bộ xuất')
   activeJob.value=job.id
+  review.signal.throwIfAborted()
   const artifacts={jpg:0,svg:0,totalJpg:job.names.length,totalSvg:0}
   const rebuilt=new Set<number>()
-  const review=new AbortController()
-  trimController=review
   try{
-   const snapshot=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/data`,{signal:AbortSignal.any([review.signal,AbortSignal.timeout(15000)])})
+   // [TINIX] Trim review only needs the finished sheet.
+   const snapshot=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/sheet/${job.names.length-1}`,{signal:signal(15000)})
    if(!snapshot.ok)throw new Error('Missing print layout')
-   const page=JSON.parse((await snapshot.json()).data).at(-1)
+   const page=await snapshot.json()
    const trim=await inspectPrintTrim(page.global,productionPrintLayers(page.layers),review.signal,(i,n)=>{
     progress.value=t('tinix.ui.trimReview.progress',{i,n})
    },printTrimCache)
@@ -213,13 +264,14 @@ async function exportBundle(){
    trimStats.value=trim.stats
    trimComplete.value=true
   }catch{
-   if(review.signal.aborted)return
+   review.signal.throwIfAborted()
    issues.value.push({severity:'warning',message:t('tinix.ui.trimReview.failed')})
   }
   if(assemblyGuide.value){
    progress.value=t('tinix.ui.printLaser.assemblyProgress')
-   const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/assembly`,{signal:AbortSignal.timeout(600000)})
+   const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/assembly`,{signal:signal(600000)})
    const data=await r.json()
+   review.signal.throwIfAborted()
    if(!r.ok)throw new Error(data.message||t('tinix.ui.printLaser.loi_svg'))
    assemblyRows.value=data.rows
    const list=assemblyRows.value.map(row=>{
@@ -230,24 +282,26 @@ async function exportBundle(){
   }
   for(let i=0;i<job.names.length;i++){
    progress.value=`Đang xuất ${i+1}/${job.names.length}: ${job.names[i]}`
-   const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/image/${i}`,{signal:AbortSignal.timeout(200000)})
+   const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/image/${i}`,{signal:signal(200000)})
    if(!r.ok){const e=await r.json();throw new Error(e.message||'Lỗi xuất ảnh')}
    if(r.headers.get('X-Tinix-Print-Cache')==='hit')artifacts.jpg++
    else if(i>0&&i<job.names.length-1)rebuilt.add(i)
    const blob=await r.blob(); const bytes=new Uint8Array(await blob.slice(0,3).arrayBuffer());if(bytes[0]!==255||bytes[1]!==216)throw new Error('Máy chủ chưa hỗ trợ bộ JPG. Hãy khởi động lại app.')
+   review.signal.throwIfAborted()
    const file={name:job.names[i],blob,url:URL.createObjectURL(blob)};files.value.push(file)
   }
   // File SVG đường cắt cho máy laser: mỗi tờ chi tiết cắt một file (mm, 1:1, lớp Cat đỏ + lớp Can xanh)
   const report:CutReadinessRow[]=[]
-  if(laserSvg.value||checkCuts.value)for(let i=0;i<job.names.length;i++){
+  if(renderCuts)for(let i=0;i<job.names.length;i++){
    if(!/^02_chi_tiet_cat_/.test(job.names[i]))continue
    progress.value=t('tinix.ui.printLaser.dang_xuat',{i,n:job.names.length-2,name:job.names[i]})
-   const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/cut/${i}`,{signal:AbortSignal.timeout(300000)})
+   const r=await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/cut/${i}`,{signal:signal(300000)})
    if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.message||t('tinix.ui.printLaser.loi_svg'))}
    artifacts.totalSvg++
    if(r.headers.get('X-Tinix-Print-Cache')==='hit')artifacts.svg++
    else rebuilt.add(i)
    const svg=await r.text()
+   review.signal.throwIfAborted()
    if(checkCuts.value){
     try{report.push(...inspectCutSheet(svg,job.packing?.placements||plan.placements,plan.units,i,job.dpi,cutLimit.value))}
     catch{throw new Error(t('tinix.ui.cutReadiness.invalidSvg',{n:i}))}
@@ -256,6 +310,9 @@ async function exportBundle(){
     const blob=new Blob([svg],{type:'image/svg+xml'});files.value.push({name:job.names[i].replace('02_chi_tiet_cat_','02_duong_cat_').replace(/\.jpg$/,'.svg'),blob,url:URL.createObjectURL(blob)})
    }
   }
+  const finished = await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${job.id}/finish`, { method: 'POST', signal: signal(30000) })
+  if (!finished.ok) throw new Error(t('tinix.ui.printLaser.finishFailed'))
+  review.signal.throwIfAborted()
   cutRows.value=report
   bundleStats.value={...artifacts,milliseconds:Math.round(performance.now()-started)}
   if(job.packing){
@@ -268,7 +325,15 @@ async function exportBundle(){
     cut: checkCuts.value ? { rows: report, limit: cutLimit.value } : undefined },
   }))
   progress.value='Đã kiểm tra và tạo toàn bộ ảnh xem trước. Xem từng ảnh trước khi tải.'
- }catch(e:any){clearFiles();failure.value=e.message}finally{running.value=false}
+ }catch(e:any){
+  clearFiles()
+  if (!review.signal.aborted) failure.value=e.message
+ }finally{
+  exportController = undefined
+  canceling.value = false
+  exporting.value = false
+  running.value = false
+ }
 }
 </script>
 <style scoped>
