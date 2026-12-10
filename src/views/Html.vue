@@ -107,7 +107,9 @@ async function load() {
             const cNodes: any = (window as any).document.getElementById(item.uuid).childNodes
             for (const el of cNodes) {
               if (el.className && el.className.includes('img__box')) {
-                imgsData.push(el.firstChild)
+                // [TINIX] Rotated photos can wrap the image in another element.
+                const image = (el as Element).querySelector('img')
+                if (image) imgsData.push(image)
               }
             }
           }

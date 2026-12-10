@@ -48,17 +48,25 @@ async function load() {
       type: Number(type)
     }
     const renderToken = typeof route.query.token === 'string' ? route.query.token : undefined
-    const { data, width, height } = exportJob
-      ? await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${encodeURIComponent(exportJob)}/data`).then(r=>{if(!r.ok)throw new Error('Bộ xuất không hợp lệ');return r.json()})
-      : id
-      ? await api.home.getWorks(postData, renderToken)
-      : await api.home.getTempDetail(postData)
-    let content = JSON.parse(data)
-    const isGroupTemplate = Number(type) == 1
-
-    if (Array.isArray(content) && !isGroupTemplate) {
-      const { global, layers } = content[index]
-      content = {page: global, widgets: layers}
+    const isGroupTemplate = !exportJob && Number(type) === 1
+    let content
+    let width = 0
+    let height = 0
+    // [TINIX] Load only the requested sheet when Chromium renders an export job.
+    if (exportJob) {
+      const response = await fetch(`${config.SCREEN_URL}/api/tinix/collage-print/${encodeURIComponent(exportJob)}/sheet/${encodeURIComponent(index)}`)
+      if (!response.ok) throw new Error('Tờ in hoặc bộ xuất không hợp lệ')
+      const { global, layers } = await response.json()
+      content = { page: global, widgets: layers }
+    } else {
+      const detail = id ? await api.home.getWorks(postData, renderToken) : await api.home.getTempDetail(postData)
+      width = detail.width
+      height = detail.height
+      content = JSON.parse(detail.data)
+      if (Array.isArray(content) && !isGroupTemplate) {
+        const { global, layers } = content[index]
+        content = { page: global, widgets: layers }
+      }
     }
     const widgets = isGroupTemplate ? content : content.widgets
     // [TINIX] xuất thành phẩm (hq=1): lớp ảnh dùng ảnh gốc thay cho ảnh nhẹ; bìa/xem trước thì giữ ảnh nhẹ cho nhanh

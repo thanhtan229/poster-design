@@ -40,6 +40,12 @@ Kiểm thử `node scripts/tinix-approved-print-test.cjs`: duyệt riêng, chặ
 
 ### Xuất bộ JPG cho cắt thủ công
 
+- [TINIX] Hộp xuất bộ JPG chỉ theo dõi chữ ký toàn trang từ lúc bắt đầu tạo bản xem trước đến khi bỏ bộ đó. Sửa thiết kế hoặc thiết lập vẫn hủy xác nhận duyệt. Đóng hộp hoặc tạo bản xem trước thất bại sẽ ngừng theo dõi, tránh chuyển các ảnh nhúng lớn thành JSON trong lúc chỉnh sửa.
+- [TINIX] Đổi lề hoặc khoảng cách hủy xác nhận duyệt ngay khi nhập. Hộp xuất tính lại số tờ khi xác nhận giá trị hợp lệ bằng Enter, rời ô nhập hoặc tạo bản xem trước. Điều này tránh chạy cả bước dàn tờ sau mỗi ký tự.
+- [TINIX] Trang render tải riêng bố cục tờ cần vẽ qua `/api/tinix/collage-print/:id/sheet/:index`. Kiểm tra mép chỉ tải tờ thành phẩm. API `/data` vẫn trả snapshot đầy đủ cho các trình gọi cũ.
+- [TINIX] `Preload.doms()` bỏ qua ảnh đã hoàn tất và đợi các ảnh còn lại song song qua sự kiện tải thành công hoặc lỗi. Trang render vẫn kiểm tra ảnh lỗi, đợi giải mã và đợi khung vẽ trước khi chụp. Trang HTML tìm thẻ ảnh bên trong khung, kể cả khi ảnh xoay có thêm lớp bọc.
+- [TINIX] Mỗi bộ xuất dùng một Chromium với tab mới cho mỗi tờ hoặc lượt dựng đường cắt. Kết thúc, lỗi hoặc hủy sẽ giải phóng Chromium. API `finish` giữ snapshot và JPG để duyệt, còn `DELETE` hủy bộ và dọn tệp tạm. Chromium nhàn rỗi tự đóng sau 15 giây.
+
 **Cập nhật khổ in và duyệt trước khi tải:** mọi JPG (nền, tất cả tờ chi tiết cắt, thành phẩm) dùng chính chiều rộng/cao pixel và DPI của trang thành phẩm; không còn lựa chọn A4/A3/khổ riêng. Chỉ chỉnh lề và khoảng cách; nếu thiếu chỗ tự thêm tờ cùng khổ. Mảnh không vừa sẽ yêu cầu giảm lề hoặc sửa cụm, không tự thu nhỏ.
 
 Nút **Kiểm tra và tạo ảnh xem trước** lưu thiết kế, kiểm tra nguồn ảnh/font, cảnh báo độ phân giải hiệu dụng dưới 150 DPI, chữ dưới 8 pt, mảnh nhỏ hơn 5 mm và nội dung vượt trang. Lỗi tài nguyên hoặc chữ tràn khung khi render sẽ chặn xuất. Khi thành công, hộp xuất hiển thị JPG thật của từng file, bấm ảnh để xem lớn. Đánh dấu đã xem rồi **Tải bộ JPG (ZIP)**; ZIP chứa đúng blob JPG đã duyệt, không render lại. Thay đổi thiết kế hoặc thiết lập sau khi tạo preview sẽ vô hiệu xác nhận; cần tạo lại preview cho thiết lập mới. Đóng hộp giải phóng URL xem trước. Không thay thế việc kiểm tra bản in vật lý hoặc kiểm định màu máy in.
