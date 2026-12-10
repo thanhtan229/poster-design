@@ -1,104 +1,222 @@
-const assert=require('node:assert/strict'),fs=require('fs'),path=require('path'),puppeteer=require('../service/node_modules/puppeteer'),DB=require('../service/node_modules/better-sqlite3'),sharp=require('../service/node_modules/sharp')
-const base=process.env.TINIX_APP_URL||'http://127.0.0.1:7012',anchor=process.env.TINIX_TEST_ANCHOR||'bottom'
-assert(['bottom','center'].includes(anchor))
-const effectCase=process.env.TINIX_TEST_EFFECTS==='1',subjectZoom=Number(process.env.TINIX_TEST_SUBJECT_ZOOM||1.5)
-;(async()=>{
- const db=new DB('service/data/poster.db'),source=db.prepare('select * from designs where id=41').get(),original=JSON.parse(source.data)[0]
- const sourceId=Number(db.prepare('insert into designs(user_id,template_id,title,data,cover,width,height) values(?,?,?,?,?,?,?)').run(source.user_id,0,'QA template fixture',source.data,'',source.width,source.height).lastInsertRowid)
- let templateId,orderId;const browser=await puppeteer.launch({headless:true})
- try{
-  const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.setRequestInterception(true);page.on('request',r=>/^https?:/.test(r.url())&&!r.url().startsWith(base)?r.abort():r.continue());await page.setViewport({width:1600,height:1100})
-  await page.goto(`${base}/home?id=${sourceId}`,{waitUntil:'domcontentloaded'});await page.waitForSelector('.w-image')
-  if(effectCase)await page.evaluate(()=>{const s=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('widgetStore');for(const w of s.dWidgets.filter(w=>w.slot&&!w.cutoutEdit)){w.flip='Y';w.radius=40;w.mask='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><ellipse cx="50" cy="50" rx="48" ry="48" fill="white"/></svg>');w.effects={brightness:115,contrast:110,saturation:70,warmth:15,blur:2,border:12,borderColor:'#ffcc55',shadow:15,grain:30,paper:20}}s.updateDWidgets()})
-  // Add two linked image layers referencing two independent slots.
-  await page.evaluate(()=>{const s=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('widgetStore');const photos=s.dWidgets.filter(w=>w.slot&&!w.cutoutEdit);for(let i=0;i<2;i++){const p=photos[i];s.dWidgets.push({...JSON.parse(JSON.stringify(p)),uuid:'qa-linked-'+i,name:'QA linked '+i,linkedPhotoId:p.uuid,slot:false,left:100+i*100,top:100,width:60,height:60,printGroup:undefined})}s.updateDWidgets()})
-  await page.evaluate(()=>[...document.querySelectorAll('.classify-item')].find(e=>e.textContent.includes('Cắt dán')).click());await page.waitForSelector('.custom-templates')
-  await page.evaluate(()=>[...document.querySelectorAll('.custom-templates button')].find(e=>e.textContent==='Lưu trang hiện tại thành mẫu').click());await page.waitForSelector('.el-dialog .slot')
-  await page.evaluate(()=>{const d=[...document.querySelectorAll('.el-dialog')].find(e=>e.textContent.includes('Lưu mẫu cắt dán'));const inputs=d.querySelectorAll('input');inputs[0].value='QA mẫu vòng đời';inputs[0].dispatchEvent(new Event('input',{bubbles:true}));for(const row of d.querySelectorAll('.slot')){const text=row.querySelector('span').textContent,sel=row.querySelector('select');if(text.includes('Chủ thể'))sel.value='subject';else if(text.includes('Ảnh kỷ niệm'))sel.value='photo';else if(text.includes('Tiêu đề'))sel.value='text';sel.dispatchEvent(new Event('change',{bubbles:true}))}})
-  await page.evaluate(anchor=>{const d=[...document.querySelectorAll('.el-dialog')].find(e=>e.textContent.includes('Lưu mẫu cắt dán'));const row=[...d.querySelectorAll('.slot')].find(e=>e.querySelector('span')?.textContent.includes('Chủ thể'));const select=row.querySelectorAll('select')[1];select.value=anchor;select.dispatchEvent(new Event('change',{bubbles:true}))},anchor)
-  await page.evaluate(()=>[...document.querySelectorAll('.el-dialog')].find(e=>e.textContent.includes('Lưu mẫu cắt dán')).querySelector('.el-dialog__footer .el-button--primary').click())
-  await page.waitForFunction(()=>document.querySelector('.custom-templates [role=status]')?.textContent.includes('Đã lưu mẫu phiên bản'))
-  const t=(await(await fetch(base+'/api/tinix/collage-templates')).json()).list.find(t=>t.name==='QA mẫu vòng đời');templateId=t.id;assert(templateId)
-  await page.evaluate(()=>[...document.querySelectorAll('.template-row')].find(e=>e.textContent.includes('QA mẫu vòng đời')).querySelector('button').click())
-  await page.waitForFunction(()=>[...document.querySelectorAll('.el-dialog')].some(e=>e.textContent.includes('Tạo đơn khách từ mẫu')&&e.getClientRects().length))
-  await page.evaluate(()=>{const d=[...document.querySelectorAll('.el-dialog')].find(e=>e.textContent.includes('Tạo đơn khách từ mẫu'));const i=d.querySelector('input');i.value='QA khách vòng đời';i.dispatchEvent(new Event('input',{bubbles:true}))})
-  const inputs=await page.$$('.custom-template-order input[type=file]');assert.equal(inputs.length,3)
-  const photo=path.resolve('service/static/photos/a0e4c310d56fc1fb5b472f1b3b12287a7a64ba32.jpg');for(const input of inputs)await input.uploadFile(photo)
-  const previewCaptures=[];let fullPixels
-  async function confirmAlignment(){
-   await page.waitForSelector('.align-stage',{visible:true,timeout:190000})
-   const stage=await page.$('.align-stage'),box=await stage.boundingBox();assert(box.width>20&&box.height>20)
-   await page.waitForFunction(()=>{const x=document.querySelector('.preview-world');return x&&!x.style.transform.includes('scale(1)')})
-   await new Promise(resolve=>setTimeout(resolve,500))
-   const before=await page.$eval('.preview-world',e=>e.outerHTML)
-   await page.evaluate(()=>{const d=document.querySelector('.align-stage').closest('.el-dialog');const s=d.querySelector('input[type=range]');s.value='1.7';s.dispatchEvent(new Event('input',{bubbles:true}))})
-   await page.mouse.move(box.x+box.width*.5,box.y+box.height*.5);await page.mouse.down();await page.mouse.move(box.x+box.width*.65,box.y+box.height*.6,{steps:4});await page.mouse.up()
-   const changed=await page.$eval('.preview-world',e=>e.outerHTML);assert.notEqual(changed,before,'Zoom or drag must change preview')
-   await page.evaluate(()=>[...document.querySelector('.align-stage').closest('.el-dialog').querySelectorAll('button')].find(e=>e.textContent.trim()==='Đặt lại').click())
-   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-   const reset=await page.$eval('.preview-world',e=>e.outerHTML);if(reset!==before){fs.writeFileSync('.runtime/reset-before.txt',before);fs.writeFileSync('.runtime/reset-after.txt',reset)}assert.equal(reset,before,'Reset must restore preview')
-   await page.evaluate(z=>{const d=document.querySelector('.align-stage').closest('.el-dialog');const slider=d.querySelector('input[type=range]');slider.value=d.textContent.includes('Chủ thể')?String(z):'1.35';slider.dispatchEvent(new Event('input',{bubbles:true}))},subjectZoom)
-   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-   await page.$eval('.align-stage',e=>e.style.background='#fff');await new Promise(resolve=>setTimeout(resolve,500))
-   const label=await page.$eval('.align-stage',e=>e.closest('.el-dialog').querySelector('p').textContent.replace(/ · Kéo ảnh để căn vị trí$/, '').trim())
-   const isSubject=label.includes('Chủ thể');if(!isSubject){await page.mouse.move(box.x+box.width*.5,box.y+box.height*.5);await page.mouse.down();await page.mouse.move(box.x+box.width*.55,box.y+box.height*.53,{steps:4});await page.mouse.up()}
-   if(isSubject){await page.mouse.move(box.x+box.width*.5,box.y+box.height*.5);await page.mouse.down();await page.mouse.move(box.x+box.width*.53,box.y+box.height*.52,{steps:4});await page.mouse.up()}
-   let geometry=null;if(isSubject){fs.mkdirSync('.runtime/collage-compare',{recursive:true});await stage.screenshot({path:`.runtime/collage-compare/${anchor}-subject${subjectZoom}-whole-view.png`});geometry=await page.evaluate(()=>{const w=document.querySelector('.preview-world'),f=document.querySelector('.preview-frame'),o=document.querySelector('.original-frame');o.style.visibility='hidden';const scale=w.getBoundingClientRect().width/parseFloat(w.style.width),s=document.querySelector('.align-stage').getBoundingClientRect(),b=f.getBoundingClientRect();if(b.left<s.left-1||b.top<s.top-1||b.right>s.right+1||b.bottom>s.bottom+1)throw new Error('Subject clipped in preview');return {x:parseFloat(f.style.left),y:parseFloat(f.style.top),width:parseFloat(f.style.width),height:parseFloat(f.style.height)}})}
-   previewCaptures.push({label,geometry,bytes:Buffer.from(await (isSubject?await page.$('.preview-frame'):stage).screenshot())})
-   await page.evaluate(()=>document.querySelector('.align-stage').closest('.el-dialog').querySelector('.el-dialog__footer .el-button--primary').click())
-   await page.waitForFunction(()=>!document.querySelector('.align-stage')?.getClientRects().length)
+// [TINIX] Exercise the current File menu and catalog on a disposable SQLite copy.
+const assert = require('node:assert/strict')
+const { randomUUID } = require('node:crypto')
+const puppeteer = require('../service/node_modules/puppeteer')
+const DB = require('../service/node_modules/better-sqlite3')
+
+const app = new URL(process.env.TINIX_APP_URL || 'http://127.0.0.1:7012')
+assert(app.protocol === 'http:' && app.hostname === '127.0.0.1' && app.port && app.port !== '7001',
+  'Run this test against a separate loopback service')
+assert(process.env.TINIX_TEST_DB, 'Set TINIX_TEST_DB to the disposable SQLite copy used by the test service')
+const catalogPath = '/api/tinix/collage-templates'
+const timeout = 45000
+
+async function catalogRequest(path = catalogPath, method = 'GET') {
+  const response = await fetch(app.origin + path, { method, redirect: 'error', signal: AbortSignal.timeout(timeout) })
+  assert.equal(response.status, 200, method + ' ' + path)
+  return response.json()
+}
+
+async function editorPage(browser, route, errors) {
+  const context = await browser.createBrowserContext()
+  const page = await context.newPage()
+  page.on('pageerror', error => errors.push(error.message))
+  await page.setViewport({ width: 1600, height: 1100 })
+  await page.setRequestInterception(true)
+  page.on('request', request => {
+    const url = new URL(request.url())
+    return url.origin === app.origin || ['data:', 'blob:'].includes(url.protocol)
+      ? request.continue() : request.abort()
+  })
+  await page.goto(app.origin + route, { waitUntil: 'domcontentloaded', timeout })
+  await page.waitForSelector('#page-design', { visible: true, timeout })
+  return page
+}
+
+async function clickText(page, selector, text) {
+  const button = await page.waitForFunction((query, label) =>
+    [...document.querySelectorAll(query)].find(element => element.getClientRects().length &&
+      element.textContent.trim() === label), { timeout }, selector, text)
+  await button.asElement().evaluate(element => element.click())
+}
+
+async function saveFromMenu(page, label, onReceipt) {
+  await clickText(page, '.top-left .el-dropdown-link', 'Tệp')
+  const [reply] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === catalogPath &&
+      response.request().method() === 'POST', { timeout }),
+    clickText(page, '.el-dropdown-menu__item', label),
+  ])
+  assert.equal(reply.status(), 200, label)
+  const receipt = await reply.json()
+  onReceipt?.(receipt)
+  return receipt
+}
+
+async function openFromCatalog(page, template) {
+  const tile = await page.waitForFunction(name =>
+    [...document.querySelectorAll('.custom-templates .tpl-tile')].find(card =>
+      card.getClientRects().length && (card.title === name || card.title.startsWith(name + ' · '))),
+  { timeout }, template.name)
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => new URL(reply.url()).pathname === catalogPath + '/' + template.id &&
+      reply.request().method() === 'GET', { timeout }),
+    tile.asElement().evaluate(element => element.click()),
+  ])
+  assert.equal(response.status(), 200, 'Opening the card must load the template by ID')
+  await page.waitForFunction(name => document.querySelector('.top-title input')?.value === name,
+    { timeout }, template.name)
+  const ids = template.data.layers.filter(layer => !layer.hidden).map(layer => layer.uuid)
+  await page.waitForFunction(expected => expected.every(id =>
+    document.querySelector('.design-canvas [data-uuid="' + CSS.escape(id) + '"]')), { timeout }, ids)
+}
+
+async function assertOpenedLayout(page, template) {
+  await openFromCatalog(page, template)
+  const layout = await page.evaluate(() => {
+    const stores = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s
+    const widgets = stores.get('widgetStore')
+    return JSON.parse(JSON.stringify({ global: stores.get('canvasStore').dPage, layers: widgets.dWidgets }))
+  })
+  assert.equal(layout.global.width, template.data.global.width)
+  assert.equal(layout.global.height, template.data.global.height)
+  assert.deepEqual(layout.layers.map(layer => layer.uuid), template.data.layers.map(layer => layer.uuid))
+  for (const saved of template.data.layers) {
+    const opened = layout.layers.find(layer => layer.uuid === saved.uuid)
+    for (const key of ['left', 'top', 'width', 'height', 'rotate', 'text', 'templateRole', 'templateBorderMm',
+      'slot', 'linkedPhotoId', 'printGroup', 'printRole']) assert.deepEqual(opened[key], saved[key], saved.uuid + ' ' + key)
+    const imageSource = saved.linkedPhotoId
+      ? template.data.layers.find(layer => layer.uuid === saved.linkedPhotoId)
+      : saved
+    assert(opened.imgUrl === imageSource.imgUrl, 'Opened image source differs for ' + saved.uuid)
   }
-  async function create(){await page.evaluate(()=>[...document.querySelectorAll('.el-dialog')].find(e=>e.textContent.includes('Tạo đơn khách từ mẫu')).querySelector('.el-dialog__footer .el-button--primary').click());await confirmAlignment();await confirmAlignment();await page.waitForSelector('.review-stage canvas',{visible:true,timeout:190000})}
-  await create();await page.evaluate(()=>[...document.querySelectorAll('.el-dialog')].find(e=>e.textContent.includes('Kiểm tra và sửa tách nền')).querySelector('.el-dialog__footer .el-button:not(.el-button--primary)').click());await page.waitForFunction(()=>document.querySelector('.custom-template-order [role=alert]')?.textContent.includes('Đã hủy'))
-  assert.equal(db.prepare("select count(*) n from designs where title like 'QA khách vòng đời%'").get().n,0,'Cancel must not save an order')
-  previewCaptures.length=0
-  await create();await page.evaluate(()=>[...document.querySelectorAll('.el-dialog')].find(e=>e.textContent.includes('Kiểm tra và sửa tách nền')).querySelector('.el-dialog__footer .el-button--primary').click())
-  await confirmAlignment();await page.waitForFunction(()=>[...document.querySelectorAll('.el-dialog')].some(d=>d.textContent.includes('Xem thành phẩm trước khi lưu đơn')&&d.querySelector('img')?.complete&&d.querySelector('img')?.naturalWidth>0&&!d.querySelector('.el-dialog__footer .el-button--primary')?.disabled),{timeout:190000});fullPixels=await sharp(Buffer.from(await (await fetch(await page.$eval('.el-dialog img[src*="collage-print"]',e=>e.src))).arrayBuffer())).removeAlpha().raw().toBuffer();await page.evaluate(()=>[...document.querySelectorAll('.el-dialog')].find(d=>d.textContent.includes('Xem thành phẩm trước khi lưu đơn')).querySelector('.el-dialog__footer .el-button--primary').click());await page.waitForSelector('.custom-template-order a[href*="/home?id="]',{timeout:190000});orderId=Number(new URL(await page.$eval('.custom-template-order a[href*="/home?id="]',e=>e.href)).searchParams.get('id'))
-  const old=db.prepare('select data from designs where id=?').get(orderId).data,layout=JSON.parse(old)[0],linked=layout.layers.filter(w=>w.name.startsWith('QA linked'))
-  assert.equal(linked.length,2);for(const w of linked){const target=layout.layers.find(x=>x.uuid===w.linkedPhotoId);assert(target);assert.equal(w.imgUrl,target.imgUrl);assert(!original.layers.some(x=>x.uuid===w.uuid))}
-  const sourceSubject=t.data.layers.find(w=>w.templateRole==='subject'),subject=layout.layers.find(w=>w.templateRole==='subject');assert.equal(sourceSubject.templateAnchor,anchor);assert(subject&&subject.cutoutEdit&&subject.cutoutBorderUrl);assert(Math.abs((subject.left+subject.width/2)-(sourceSubject.left+sourceSubject.width/2)-(previewCaptures.find(p=>p.geometry).geometry.x-(1-subjectZoom)/2*subject.width/subjectZoom))<5,'Subject drag X was not saved');const factor=anchor==='center'?.5:1;assert(Math.abs((subject.top+subject.height*factor)-(sourceSubject.top+sourceSubject.height*factor)-(previewCaptures.find(p=>p.geometry).geometry.y-(1-subjectZoom)*factor*subject.height/subjectZoom))<5,'Subject anchor or drag Y was not saved');assert.equal(new Set(layout.layers.map(w=>w.uuid)).size,layout.layers.length)
-  // Create independent export jobs, so this compares new renders, not one job's cache.
-  const options={marginMm:10,gapMm:5},jobs=[]
-  async function exportSet(){
-   const response=await fetch(base+'/api/tinix/collage-print',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({designId:orderId,pageIndex:0,options})})
-   const job=await response.json();assert.equal(response.status,200,JSON.stringify(job));jobs.push(job.id)
-   assert(job.names.length>=3,'Fixture must produce cut sheets')
-   assert.equal(job.names[0],'01_nen.jpg');assert.equal(job.names.at(-1),'03_thanh_pham.jpg')
-   const snapshot=JSON.parse((await (await fetch(base+`/api/tinix/collage-print/${job.id}/data`)).json()).data)
-   assert.equal(snapshot.length,job.names.length)
-   const raisedIds=new Set(layout.layers.filter(w=>w.printRole==='raised'||(!w.printRole&&w.name.includes('cắt nổi'))).map(w=>w.uuid))
-   assert(raisedIds.size>=5);assert(snapshot[0].layers.every(w=>!raisedIds.has(w.uuid)),'Raised items must be absent from clean background')
-   const cutLayers=snapshot.slice(1,-1).flatMap(p=>p.layers)
-   for(const id of raisedIds){const original=layout.layers.find(w=>w.uuid===id),copies=cutLayers.filter(w=>w.uuid===id);assert.equal(copies.length,1,`Missing or repeated cut item: ${original.name}`);assert.equal(copies[0].width,original.width);assert.equal(copies[0].height,original.height)}
-   const subject=cutLayers.find(w=>w.templateRole==='subject');assert(subject?.cutoutBorderUrl,'Cut sheet must retain subject border')
-   assert.equal(snapshot.at(-1).layers.length,layout.layers.length,'Finished image must contain all layers')
-   const pages=[]
-   for(let i=0;i<job.names.length;i++){
-    const r=await fetch(base+`/api/tinix/collage-print/${job.id}/image/${i}`),bytes=Buffer.from(await r.arrayBuffer());assert.equal(r.status,200,bytes.toString().slice(0,500))
-    const meta=await sharp(bytes).metadata();assert.equal(meta.format,'jpeg');assert.equal(meta.width,layout.global.width);assert.equal(meta.height,layout.global.height);assert.equal(meta.density,300)
-    if(i>0&&i<job.names.length-1){for(const w of snapshot[i].layers.filter(w=>w.templateRole==='photo'||w.templateRole==='subject')){const preview=previewCaptures.find(p=>p.label===w.name);assert(preview,'Missing preview for '+w.name);const x=Math.round(w.left),y=Math.round(w.top),width=Math.round(w.width),height=Math.round(w.height);assert(x>=0&&y>=0&&x+width<=meta.width&&y+height<=meta.height,'Cut image outside page: '+w.name);const pm=await sharp(preview.bytes).metadata(),crop=await sharp(bytes).extract({left:x,top:y,width,height}).resize(pm.width,pm.height).png().toBuffer();fs.mkdirSync('.runtime/collage-compare',{recursive:true});const tag=`${anchor}-subject${subjectZoom}-${effectCase?'effects':'plain'}-sheet${i}-${w.name.replace(/[^a-zA-Z0-9]/g,'_')}`;fs.writeFileSync(`.runtime/collage-compare/${tag}-preview.png`,preview.bytes);fs.writeFileSync(`.runtime/collage-compare/${tag}-export.png`,crop);const a=await sharp(preview.bytes).removeAlpha().raw().toBuffer(),b=await sharp(crop).removeAlpha().raw().toBuffer();let sum=0;const diff=Buffer.alloc(a.length);for(let k=0;k<a.length;k++){const delta=Math.abs(a[k]-b[k]);sum+=delta;diff[k]=Math.min(255,delta*4)}await sharp(diff,{raw:{width:pm.width,height:pm.height,channels:3}}).png().toFile(`.runtime/collage-compare/${tag}-diff.png`);const mae=sum/a.length;console.log(JSON.stringify({comparison:w.name,meanError:mae}));assert(mae<12,'Preview differs from JPG: '+mae)}}
-    if(i===job.names.length-1)assert(fullPixels.equals(await sharp(bytes).removeAlpha().raw().toBuffer()),'Full preview differs from saved order JPG');
-    const sample=await sharp(bytes).resize({width:200}).removeAlpha().raw().toBuffer();let coloured=0;for(let p=0;p<sample.length;p+=3)if(sample[p]<245||sample[p+1]<245||sample[p+2]<245)coloured++
-    assert(coloured>100,`Rendered page looks blank: ${job.names[i]}`)
-    pages.push({name:job.names[i],width:meta.width,height:meta.height,density:meta.density,pixels:await sharp(bytes).removeAlpha().raw().toBuffer()})
-   }
-   return pages
+}
+
+// [TINIX] Compare the large real template with SQLite without sending its image data through DevTools.
+async function checkTemplate82(browser, db, catalog, errors) {
+  const id = 82
+  const entry = catalog.list.find(template => template.id === id)
+  assert(entry, 'The real catalog must contain template #82')
+  const layers = db.prepare(`
+    SELECT json_extract(layer.value, '$.uuid') AS uuid, json_extract(layer.value, '$.hidden') AS hidden
+    FROM collage_templates AS template, json_each(template.data, '$.layers') AS layer
+    WHERE template.id = ?
+  `).all(id)
+  assert.equal(layers.length, 53, 'Template #82 fixture must contain 53 layers')
+  const expected = layers.map(layer => layer.uuid).sort()
+  assert(expected.every(Boolean) && new Set(expected).size === 53, 'Template #82 needs 53 distinct layer IDs')
+  const page = await editorPage(browser, '/home', errors)
+  try {
+    await openFromCatalog(page, { ...entry, data: { layers } })
+    const rendered = await page.$$eval('.design-canvas [data-uuid]', elements =>
+      elements.map(element => element.getAttribute('data-uuid')).sort())
+    assert.deepEqual(rendered, expected, 'The editor canvas must contain exactly the 53 layers of template #82')
+    return { status: 'PASS', id, canvasLayers: rendered.length }
+  } finally {
+    await page.browserContext().close()
   }
-  try{
-   const before=await exportSet()
-   t.data.layers.find(w=>w.templateRole==='text').text='Mẫu đã thay đổi'
-   // Alter print placement and a linked image as well as text, to exercise version isolation.
-   const templatePhoto=t.data.layers.find(w=>w.templateRole==='photo');templatePhoto.left+=50
-   const raised=t.data.layers.find(w=>w.printRole==='raised');raised.printRole='base'
-   const updated=await fetch(base+'/api/tinix/collage-templates',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:t.id,version:t.version,name:t.name,category:t.category,layout:t.data})});assert.equal(updated.status,200,await updated.clone().text())
-   assert.equal(db.prepare('select data from designs where id=?').get(orderId).data,old,'Updating template must not mutate customer design')
-   const after=await exportSet();assert.equal(after.length,before.length,'Sheet count must be unchanged')
-   for(let i=0;i<before.length;i++){
-    assert.equal(after[i].name,before[i].name);assert.equal(after[i].width,before[i].width);assert.equal(after[i].height,before[i].height);assert.equal(after[i].density,before[i].density)
-    assert(after[i].pixels.equals(before[i].pixels),`Pixels changed: ${before[i].name}`)
-   }
-   assert.deepEqual(errors,[])
-   console.log(JSON.stringify({pass:true,templateId,orderId,linked:linked.length,cancel:true,anchor,effectCase,versionIsolation:true,files:before.map(({name,width,height,density})=>({name,width,height,density}))}))
-  }finally{for(const id of jobs)await fetch(base+`/api/tinix/collage-print/${id}`,{method:'DELETE'})}
- }finally{await browser.close();if(templateId){db.prepare('delete from collage_template_versions where template_id=?').run(templateId);db.prepare('delete from collage_templates where id=?').run(templateId)}if(orderId)db.prepare('delete from designs where id=?').run(orderId);db.prepare('delete from designs where id=?').run(sourceId);db.close()}
-})().catch(e=>{console.error(e);process.exitCode=1})
+}
+
+async function main() {
+  const originalCatalog = await catalogRequest()
+  const originalIds = originalCatalog.list.map(row => row.id)
+  const db = new DB(process.env.TINIX_TEST_DB, { fileMustExist: true })
+  const marker = 'QA vòng đời ' + randomUUID().slice(0, 8)
+  const errors = []
+  let browser, sourceId, templateId
+  try {
+    const seed = db.prepare('SELECT user_id, data FROM designs WHERE id=41').get()
+    assert(seed, 'The copy must contain fixture design #41')
+    const layout = JSON.parse(seed.data)[0]
+    assert(layout.global.collage, 'Fixture #41 must be a collage')
+    const subject = layout.layers.find(layer => layer.slot && layer.cutoutEdit)
+    const photos = layout.layers.filter(layer => layer.slot && !layer.cutoutEdit).slice(0, 2)
+    const text = layout.layers.find(layer => layer.type === 'w-text')
+    assert(subject && photos.length === 2 && text, 'Fixture needs one subject, two photos and text')
+    text.text = marker
+    for (const [index, photo] of photos.entries()) {
+      layout.layers.push({ ...structuredClone(photo), uuid: 'qa-linked-' + index, linkedPhotoId: photo.uuid,
+        slot: false, left: 100 + index * 100, top: 100, width: 60, height: 60, printGroup: undefined })
+    }
+    const sourceData = JSON.stringify([layout])
+    sourceId = Number(db.prepare(
+      'INSERT INTO designs(user_id,template_id,title,data,cover,width,height) VALUES (?,0,?,?,\'\',?,?)'
+    ).run(seed.user_id, marker, sourceData, layout.global.width, layout.global.height).lastInsertRowid)
+
+    browser = await puppeteer.launch({ headless: true })
+    const sample82 = process.env.TINIX_TEST_OPEN_SAMPLE_82 === '1'
+      ? await checkTemplate82(browser, db, originalCatalog, errors) : undefined
+    const sourcePage = await editorPage(browser, '/home?id=' + sourceId, errors)
+    await sourcePage.waitForFunction((id, value) => document.getElementById(id)?.textContent.includes(value),
+      { timeout }, text.uuid, marker)
+    const first = await saveFromMenu(sourcePage, 'Lưu thành mẫu mới', receipt => { templateId = receipt.id })
+    assert(Number.isSafeInteger(templateId) && !originalIds.includes(templateId))
+    assert.equal(first.version, 1)
+    await sourcePage.browserContext().close()
+
+    const catalog = await catalogRequest()
+    assert.deepEqual(catalog.list.map(row => row.id).sort((a, b) => a - b),
+      [...originalIds, templateId].sort((a, b) => a - b))
+    const entry = catalog.list.find(row => row.id === templateId)
+    assert.equal(entry.name, first.name)
+    assert.equal(entry.version, first.version)
+    assert(!('data' in entry) && Array.isArray(entry.preview?.layers), 'Catalog must return preview and omit full design data')
+
+    const saved = await catalogRequest(catalogPath + '/' + templateId)
+    assert.equal(saved.id, templateId)
+    assert.deepEqual(saved.data.layers.map(layer => layer.uuid), layout.layers.map(layer => layer.uuid))
+    assert.equal(saved.data.layers.find(layer => layer.uuid === text.uuid).text, marker)
+    for (const [original, role] of [[subject, 'subject'], ...photos.map(photo => [photo, 'photo'])]) {
+      const stored = saved.data.layers.find(layer => layer.uuid === original.uuid)
+      assert.equal(stored.templateRole, role)
+      assert.equal(stored.slot, true)
+      assert(stored.imgUrl.startsWith('data:image/svg+xml'), 'Uploaded photo must become a placeholder')
+      assert.notEqual(stored.imgUrl, original.imgUrl)
+      for (const key of ['left', 'top', 'width', 'height', 'printRole', 'printGroup']) assert.deepEqual(stored[key], original[key])
+    }
+    const savedSubject = saved.data.layers.find(layer => layer.uuid === subject.uuid)
+    assert(!savedSubject.cutoutEdit && !savedSubject.cutoutBorderUrl, 'Template must omit original cutout assets')
+    for (const [index, photo] of photos.entries()) {
+      const linked = saved.data.layers.find(layer => layer.uuid === 'qa-linked-' + index)
+      assert.equal(linked.linkedPhotoId, photo.uuid)
+      assert.equal(linked.slot, false)
+      assert(linked.imgUrl.startsWith('data:image/svg+xml'))
+    }
+
+    const editPage = await editorPage(browser, '/home', errors)
+    await assertOpenedLayout(editPage, saved)
+    await editPage.locator('.top-title input').fill(marker)
+    const updated = await saveFromMenu(editPage, 'Lưu đè mẫu “' + saved.name + '”')
+    assert.deepEqual(updated, { id: templateId, version: 2, name: marker })
+    await editPage.browserContext().close()
+
+    const second = await catalogRequest(catalogPath + '/' + templateId)
+    assert.equal(second.version, 2)
+    assert.equal(second.name, marker)
+    assert.deepEqual(second.data.layers.map(layer => layer.uuid), saved.data.layers.map(layer => layer.uuid))
+    const reopenedPage = await editorPage(browser, '/home', errors)
+    await assertOpenedLayout(reopenedPage, second)
+    assert.equal(db.prepare('SELECT data FROM designs WHERE id=?').pluck().get(sourceId), sourceData,
+      'Saving and overwriting the template must leave the source design intact')
+    assert.deepEqual(errors, [])
+    console.log(JSON.stringify({ pass: true, catalogCount: originalIds.length, templateId, versions: [1, 2],
+      reopened: 2, layers: second.data.layers.length, linkedPhotos: photos.length, sourceUnchanged: true, sample82 }))
+  } finally {
+    try {
+      if (browser) await browser.close()
+      if (templateId) {
+        await catalogRequest(catalogPath + '/' + templateId, 'DELETE')
+        const after = await catalogRequest()
+        assert.deepEqual(after.list.map(row => row.id).sort((a, b) => a - b), originalIds.sort((a, b) => a - b))
+      }
+    } finally {
+      if (sourceId) db.prepare('DELETE FROM designs WHERE id=?').run(sourceId)
+      db.close()
+    }
+  }
+}
+
+main().catch(error => {
+  console.error(error)
+  process.exitCode = 1
+})

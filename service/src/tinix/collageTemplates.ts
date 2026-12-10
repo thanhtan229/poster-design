@@ -5,11 +5,24 @@ import {ensureCollageSchema,collageSlots,collageGroupsByTemplate,attachCollageBy
 const router=express.Router()
 function db(){const d=getDB();ensureCollageSchema(d);return d}
 const fail=(res:any,e:any,code=400)=>res.status(code).json({message:(e as Error).message})
-// [TINIX] Danh sách mẫu cắt dán: kèm nhóm chủ đề (groups) và số khung ảnh; dùng gần đây trước
-// [TINIX] ?lite=1: không gửi `data` (dữ liệu đầy đủ), thay bằng `preview` (ảnh nhúng thu nhỏ) để danh sách không vượt giới hạn chuỗi V8
-// khi catalog lớn (xem collagePreview.ts). Mở mẫu thì lấy dữ liệu đầy đủ qua GET /:id. Không có lite: giữ nguyên như cũ cho script.
-router.get('/api/tinix/collage-templates',async(req:any,res:any,next:any)=>{if(!req.query||!req.query.lite)return next();try{const groups=collageGroupsByTemplate();const rows=db().prepare('SELECT id,name,category,version,updated_at,photo_slots,used_at FROM collage_templates ORDER BY used_at DESC,updated_at DESC,id DESC').all();const list:any[]=[];for(const r of rows){const preview=await collagePreview(r,()=>db().prepare('SELECT data FROM collage_templates WHERE id=?').get(r.id).data);list.push({...r,preview,groups:groups[r.id]||[]})}res.json({list})}catch(e){fail(res,e,500)}})
-router.get('/api/tinix/collage-templates',(req:any,res:any)=>{try{const groups=collageGroupsByTemplate();res.json({list:db().prepare('SELECT * FROM collage_templates ORDER BY used_at DESC,updated_at DESC,id DESC').all().map((r:any)=>({...r,data:JSON.parse(r.data),groups:groups[r.id]||[]}))})}catch(e){fail(res,e,500)}})
+// [TINIX] Mặc định trả danh sách gọn (kể cả ?lite=1), ưu tiên mẫu dùng gần đây.
+// Lấy dữ liệu thiết kế qua GET /:id để catalog lớn không vượt giới hạn chuỗi V8.
+router.get('/api/tinix/collage-templates', async (_req: any, res: any) => {
+  try {
+    const d = db()
+    const groups = collageGroupsByTemplate()
+    const rows = d.prepare('SELECT id,name,category,version,updated_at,photo_slots,used_at FROM collage_templates ORDER BY used_at DESC,updated_at DESC,id DESC').all()
+    const loadData = d.prepare('SELECT data FROM collage_templates WHERE id=?')
+    const list: any[] = []
+    for (const row of rows) {
+      const preview = await collagePreview(row, () => loadData.get(row.id).data)
+      list.push({ ...row, preview, groups: groups[row.id] || [] })
+    }
+    res.json({ list })
+  } catch (e) {
+    fail(res, e, 500)
+  }
+})
 // [TINIX] Lưu mẫu cắt dán: không có id → mẫu mới (tên trống thì tự đặt "Mẫu <id>"); có id → lưu đè (tên trống giữ tên cũ).
 // Chỉ giữ MỘT phiên bản (bản mới nhất): mỗi lần lưu ghi bản mới vào collage_template_versions rồi xóa các bản cũ hơn (KEEP_VERSIONS=1); không có lịch sử.
 const KEEP_VERSIONS=1
