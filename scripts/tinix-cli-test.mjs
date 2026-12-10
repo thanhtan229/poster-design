@@ -9,7 +9,8 @@ const calls = []
 const server = createServer(async (req, res) => {
   calls.push(req.url)
   if (req.url === '/design/temp?type=0&id=4') { res.statusCode = 500; return res.end(JSON.stringify({ message: 'overflow', issues: [{ code: 'TEXT_OVERFLOW', layerId: 'title', overflowY: 12 }] })) }
-  if (req.url === '/api/tinix/collage-templates') return res.end(JSON.stringify({ list: [{ id: 7, name: 'Mẫu thử' }] }))
+  if (req.url === '/api/tinix/collage-templates?lite=1') return res.end(JSON.stringify({ list: [{ id: 7, name: 'Mẫu thử' }] }))
+  if (req.url === '/api/tinix/collage-templates/7') return res.end(JSON.stringify({ id: 7, name: 'Mẫu thử', data: { global: {}, layers: [] } }))
   if (req.url.startsWith('/design/list?')) return res.end(JSON.stringify({ code: 200, result: { list: [{ id: 3 }] } }))
   if (req.url === '/design/temp?type=0&id=3') return res.end(JSON.stringify({ code: 200, result: { data: JSON.stringify([{ global: { width: 100, height: 100 }, layers: [{ uuid: 'a', left: 0, top: 0, width: 20, height: 20 }] }]) } }))
   if (req.url === '/design/fonts') return res.end(JSON.stringify({ code: 500, msg: 'font error' }))

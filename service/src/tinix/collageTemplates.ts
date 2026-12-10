@@ -1,10 +1,14 @@
 import express from 'express'
 import {getDB} from '../db'
+import {collagePreview,forgetCollagePreview} from './collagePreview'
 import {ensureCollageSchema,collageSlots,collageGroupsByTemplate,attachCollageByName,setCollageGroups,removeCollageLinks,markUsed,setGroupHidden} from './collageGroups'
 const router=express.Router()
 function db(){const d=getDB();ensureCollageSchema(d);return d}
 const fail=(res:any,e:any,code=400)=>res.status(code).json({message:(e as Error).message})
 // [TINIX] Danh sách mẫu cắt dán: kèm nhóm chủ đề (groups) và số khung ảnh; dùng gần đây trước
+// [TINIX] ?lite=1: không gửi `data` (dữ liệu đầy đủ), thay bằng `preview` (ảnh nhúng thu nhỏ) để danh sách không vượt giới hạn chuỗi V8
+// khi catalog lớn (xem collagePreview.ts). Mở mẫu thì lấy dữ liệu đầy đủ qua GET /:id. Không có lite: giữ nguyên như cũ cho script.
+router.get('/api/tinix/collage-templates',async(req:any,res:any,next:any)=>{if(!req.query||!req.query.lite)return next();try{const groups=collageGroupsByTemplate();const rows=db().prepare('SELECT id,name,category,version,updated_at,photo_slots,used_at FROM collage_templates ORDER BY used_at DESC,updated_at DESC,id DESC').all();const list:any[]=[];for(const r of rows){const preview=await collagePreview(r,()=>db().prepare('SELECT data FROM collage_templates WHERE id=?').get(r.id).data);list.push({...r,preview,groups:groups[r.id]||[]})}res.json({list})}catch(e){fail(res,e,500)}})
 router.get('/api/tinix/collage-templates',(req:any,res:any)=>{try{const groups=collageGroupsByTemplate();res.json({list:db().prepare('SELECT * FROM collage_templates ORDER BY used_at DESC,updated_at DESC,id DESC').all().map((r:any)=>({...r,data:JSON.parse(r.data),groups:groups[r.id]||[]}))})}catch(e){fail(res,e,500)}})
 // [TINIX] Lưu mẫu cắt dán: không có id → mẫu mới (tên trống thì tự đặt "Mẫu <id>"); có id → lưu đè (tên trống giữ tên cũ).
 // Chỉ giữ MỘT phiên bản (bản mới nhất): mỗi lần lưu ghi bản mới vào collage_template_versions rồi xóa các bản cũ hơn (KEEP_VERSIONS=1); không có lịch sử.
@@ -13,7 +17,7 @@ router.post('/api/tinix/collage-templates',(req:any,res:any)=>{try{const {name,c
 // [TINIX] Đổi tên (chỉ thông tin, không tạo phiên bản mới)
 router.patch('/api/tinix/collage-templates/:id',(req:any,res:any)=>{try{const id=Number(req.params.id);const name=String((req.body&&req.body.name)||'').trim();if(!name)throw new Error('Thiếu tên mẫu');if(name.length>100)throw new Error('Tên quá dài');const r=db().prepare('UPDATE collage_templates SET name=? WHERE id=?').run(name,id);if(!r.changes)return res.status(404).json({message:'Không tìm thấy mẫu'});res.json({id})}catch(e){fail(res,e)}})
 // [TINIX] Xóa mẫu cùng mọi phiên bản và liên kết nhóm
-router.delete('/api/tinix/collage-templates/:id',(req:any,res:any)=>{try{const id=Number(req.params.id);const d=db();let changes=0;d.transaction(()=>{d.prepare('DELETE FROM collage_template_versions WHERE template_id=?').run(id);removeCollageLinks(id);changes=d.prepare('DELETE FROM collage_templates WHERE id=?').run(id).changes})();if(!changes)return res.status(404).json({message:'Không tìm thấy mẫu'});res.json({id})}catch(e){fail(res,e)}})
+router.delete('/api/tinix/collage-templates/:id',(req:any,res:any)=>{try{const id=Number(req.params.id);const d=db();let changes=0;d.transaction(()=>{d.prepare('DELETE FROM collage_template_versions WHERE template_id=?').run(id);removeCollageLinks(id);changes=d.prepare('DELETE FROM collage_templates WHERE id=?').run(id).changes})();forgetCollagePreview(id);if(!changes)return res.status(404).json({message:'Không tìm thấy mẫu'});res.json({id})}catch(e){fail(res,e)}})
 // [TINIX] Đặt nhóm chủ đề (dùng chung template_categories type 0)
 router.put('/api/tinix/collage-templates/:id/groups',(req:any,res:any)=>{try{const ids=setCollageGroups(Number(req.params.id),req.body&&req.body.ids);if(!ids)return res.status(404).json({message:'Không tìm thấy mẫu'});res.json({ids})}catch(e){fail(res,e)}})
 // [TINIX] Lịch sử phiên bản (mới nhất trước)
