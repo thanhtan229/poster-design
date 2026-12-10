@@ -86,6 +86,59 @@ def positioned(image, target, size, transform):
     return raster.crop((left - x, top - y, right - x, bottom - y)), rect(left, top, right-left, bottom-top)
 
 
+# [TINIX] Match the importer's optional print and live typography metadata.
+def copy_editor_metadata(row, source):
+    code = row["id"]
+    preview = source.get("previewOnly", False)
+    require("previewOnly" not in source or (preview is True and row["role"] == "material"),
+            f"{code}: invalid previewOnly")
+    if preview:
+        row["previewOnly"] = True
+    require(row.get("printRole", "base") in ("base", "raised"), f"{code}: invalid printRole")
+    if "printGroup" in source:
+        group = source["printGroup"]
+        require(not preview and row["role"] != "background" and isinstance(group, str)
+                and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", group), f"{code}: invalid printGroup")
+        row["printGroup"] = group
+    if "cutOuterOnly" in source:
+        flag = source["cutOuterOnly"]
+        require(not preview and row["role"] != "background" and type(flag) is bool, f"{code}: invalid cutOuterOnly")
+        row["cutOuterOnly"] = flag
+    if "liveText" not in source:
+        return
+
+    text = source["liveText"]
+    required = {"text", "family", "fontSha256", "left", "top", "width", "height",
+                "fontSize", "fontWeight", "lineHeight", "rotate", "color", "textAlign"}
+    require(row["role"] == "typography" and isinstance(text, dict) and required <= text.keys()
+            and text.keys() <= required | {"fontStyle"}, f"{code}: invalid liveText fields")
+    value = text["text"]
+    require(isinstance(value, str) and value.strip() and len(value.encode("utf-16-le")) <= 4096
+            and "<" not in value and ">" not in value, f"{code}: invalid plain live text")
+    family = text["family"]
+    require(isinstance(family, str) and 1 <= len(family) <= 80
+            and all(char.isalnum() or char in " _-" for char in family), f"{code}: invalid font family")
+    for key, pattern in (("fontSha256", r"[0-9a-f]{64}"), ("color", r"#[0-9a-fA-F]{6}")):
+        require(isinstance(text[key], str) and re.fullmatch(pattern, text[key]), f"{code}: invalid {key}")
+    require(text["textAlign"] in ("left", "center", "right"), f"{code}: invalid textAlign")
+    for key, low, high in (("fontSize", 4, 512), ("fontWeight", 100, 900), ("lineHeight", .7, 3), ("rotate", -180, 180)):
+        require(type(text[key]) in (int, float) and low <= text[key] <= high, f"{code}: invalid {key}")
+    require(type(text["fontWeight"]) is int, f"{code}: fontWeight must be an integer")
+    for axis, size in (("x", "width"), ("y", "height")):
+        start = text["left" if axis == "x" else "top"]
+        length = text[size]
+        box = row["box"]
+        require(type(start) in (int, float) and box[axis] <= start < box[axis] + 1
+                and type(length) in (int, float) and 1 <= length <= box[size]
+                and math.ceil(start + length) == box[axis] + box[size], f"{code}: invalid live text geometry")
+    if "fontStyle" in text:
+        style = text["fontStyle"]
+        oblique = re.fullmatch(r"oblique ([+-]?(?:[0-9]{1,2}(?:\.[0-9]+)?|\.[0-9]+))deg", style) if isinstance(style, str) else None
+        require(style in ("normal", "italic") or (oblique and len(style) <= 48 and abs(float(oblique[1])) <= 90),
+                f"{code}: invalid fontStyle")
+    row["liveText"] = text
+
+
 def source_sprite(source, record, studio):
     with Image.open(source) as im:
         image = im.convert("RGBA")
@@ -186,7 +239,8 @@ def export(args, studio):
         image, box = positioned(sprite, target, size, studio.transformed)
         row = {"id": code, "role": role, "z": z, "box": box,
                "asset": package.png(f"{code}.png", image), "printRole": record.get("printRole", "raised")}
-        if role in {"material", "frame"}:
+        copy_editor_metadata(row, record)
+        if role in {"material", "frame"} and not row.get("previewOnly"):
             check_components(image, code)
         if role == "frame":
             photo_path = source(record["photo"])

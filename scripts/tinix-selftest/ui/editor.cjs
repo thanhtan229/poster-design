@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const pause = (ms = 150) => new Promise(resolve => setTimeout(resolve, ms))
 const appUrl = (process.env.TINIX_APP_URL || 'http://127.0.0.1:7001').replace(/\/$/, '')
 
-async function createEditor(browser) {
+async function createEditor(browser, { waitForMenuState = false } = {}) { // [TINIX]
   const page = await browser.newPage()
   try {
     const directHover = page.hover.bind(page)
@@ -19,8 +19,13 @@ async function createEditor(browser) {
         return result
       }, selector)
       for (const branch of branches) {
-        await directHover(`#menu-bg [data-action="${branch}"]`)
-        await pause(40)
+        const branchSelector = `#menu-bg [data-action="${branch}"]`
+        await directHover(branchSelector)
+        if (waitForMenuState) {
+          await page.waitForSelector(`${branchSelector}[aria-expanded="true"] > .submenu`, { visible: true })
+        } else {
+          await pause(40)
+        }
       }
     }
     page.hover = async selector => { await revealMenuPath(selector); return directHover(selector) }
@@ -100,8 +105,12 @@ async function createEditor(browser) {
         return item.getAttribute('data-action')
       }, text)
       await page.click(`#menu-bg [data-action="${type}"]`)
-      // Paste/duplicate/ungroup refresh Moveable after 400ms; ordinary commands are synchronous.
-      await pause(['paste', 'duplicate', 'ungroup'].includes(type) ? 450 : 170)
+      if (waitForMenuState) {
+        await page.waitForSelector('#menu-bg', { hidden: true })
+      } else {
+        // Paste/duplicate/ungroup refresh Moveable after 400ms.
+        await pause(['paste', 'duplicate', 'ungroup'].includes(type) ? 450 : 170)
+      }
     }
 
     async function openLayerMenu(uuid) {

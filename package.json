@@ -1,12 +1,13 @@
 {
   "name": "xunpai-design",
-  "version": "2.0.0",
+  "version": "2.0.1-material-v2-qa.1",
   "private": true,
   "author": "ShawnPhang",
   "scripts": {
     "tinix:setup": "npm i && npm --prefix service i",
     "tinix:dev": "node scripts/tinix-dev.mjs",
     "tinix:prod": "node scripts/tinix-prod.mjs",
+    "tinix:deploy-frontend": "node scripts/tinix-deploy-frontend.cjs",
     "tinix:fonts": "node scripts/tinix-import-fonts.mjs",
     "tinix:font-previews": "node scripts/tinix-font-previews.mjs",
     "tinix:winfonts": "node scripts/tinix-winfonts.mjs",
@@ -25,6 +26,7 @@
     "v-build-hard": "cross-env NODE_ENV=production vue-tsc --noEmit && vite build",
     "lint": "eslint --ext .ts,.vue src",
     "tinix:test-ui": "node scripts/tinix-ui-test.cjs",
+    "tinix:test-ui:subject:live": "node scripts/tinix-selftest/subject-replacement-live.cjs",
     "tinix:normalize-fonts": "node scripts/tinix-normalize-fonts.mjs",
     "tinix:test-ui:selection": "node scripts/tinix-ui-test.cjs selection",
     "tinix:test-ui:menu": "node scripts/tinix-ui-test.cjs menu",

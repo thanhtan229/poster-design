@@ -4,18 +4,31 @@ import { materialPngHeader, requireStaticMaterialPng, scanMaterialAtlas } from '
 export type MaterialV2Box = { x: number; y: number; width: number; height: number }
 export type MaterialV2Asset = { path: string; sha256: string }
 export type MaterialV2Page = { width: number; height: number; dpi: number }
+// [TINIX] Plain text and bounded typography parameters, never arbitrary widget JSON.
+export type MaterialV2LiveText = {
+  text: string; family: string; fontSha256: string; left: number; top: number; width: number; height: number
+  fontStyle?: string
+  fontSize: number; fontWeight: number; lineHeight: number; rotate: number; color: string; textAlign: 'left' | 'center' | 'right'
+}
 export type MaterialV2Layer = {
   id: string
-  role: 'background' | 'material' | 'frame' | 'subject' | 'typography'
+  role: 'background' | 'material' | 'frame' | 'subject' | 'typography' | 'mounted-photo'
   z: number
   box: MaterialV2Box
   asset: MaterialV2Asset
+  // [TINIX] A mounted photo owns its crop independently of the solid paper backing.
+  backingId?: string
+  photoMask?: MaterialV2Asset
+  previewOnly?: true
+  liveText?: MaterialV2LiveText
   photo?: { box: MaterialV2Box; asset: MaterialV2Asset; mask: MaterialV2Asset; original?: MaterialV2Asset }
   ink?: { id: string; source: MaterialV2Asset; target: MaterialV2Box & { angle: number } }
   original?: MaterialV2Asset
   replacementBox?: MaterialV2Box
   borderMm?: number
   printRole?: 'base' | 'raised'
+  printGroup?: string
+  cutOuterOnly?: boolean
 }
 export type MaterialV2Manifest = {
   format: 'tinix-material'
@@ -35,7 +48,7 @@ const packagePixels = 48 * MiB
 const safeAssetName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,78}\.png$/
 const safeId = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,94}$/
 const layerId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/
-const roles: MaterialV2Layer['role'][] = ['background', 'material', 'frame', 'subject', 'typography']
+const roles: MaterialV2Layer['role'][] = ['background', 'material', 'frame', 'subject', 'typography', 'mounted-photo']
 
 function fail(message: string): never {
   throw new Error('Material v2: ' + message)
@@ -99,6 +112,45 @@ function inkTarget(value: unknown, page: MaterialV2Page, placed: MaterialV2Box, 
   return { ...target, angle: target.angle }
 }
 
+// [TINIX] Live text uses the declared layer rectangle and a bounded editor rotation.
+function readFontStyle(value: unknown, id: string): string {
+  if (value === 'normal' || value === 'italic') return value
+  const style = matching(value, /^oblique [+-]?(?:[0-9]{1,2}(?:\.[0-9]+)?|\.[0-9]+)deg$/, id + ' fontStyle')
+  if (!style.endsWith('deg') || style.length > 48 || Math.abs(Number(style.slice(8, -3))) > 90) fail('Invalid ' + id + ' fontStyle')
+  return style
+}
+
+function readLiveText(value: unknown, id: string, placed: MaterialV2Box): MaterialV2LiveText {
+  const t = object(value, id + ' live text',
+    ['text', 'family', 'fontSha256', 'left', 'top', 'width', 'height', 'fontSize', 'fontWeight', 'lineHeight', 'rotate', 'color', 'textAlign'], ['fontStyle'])
+  if (typeof t.text !== 'string' || !t.text.trim() || t.text.length > 2048 || /[<>]/.test(t.text)) {
+    fail('Invalid plain live text: ' + id)
+  }
+  if (typeof t.left !== 'number' || typeof t.top !== 'number' ||
+      t.left < placed.x || t.left >= placed.x + 1 || t.top < placed.y || t.top >= placed.y + 1 ||
+      typeof t.width !== 'number' || typeof t.height !== 'number' || t.width < 1 || t.height < 1 ||
+      Math.ceil(t.left + t.width) !== placed.x + placed.width ||
+      Math.ceil(t.top + t.height) !== placed.y + placed.height) {
+    fail('Live text geometry differs from its layer: ' + id)
+  }
+  const real = (key: string, min: number, max: number) => {
+    const number = t[key]
+    if (typeof number !== 'number' || !Number.isFinite(number) || number < min || number > max) fail('Invalid ' + id + ' ' + key)
+    return number
+  }
+  const textAlign = t.textAlign
+  if (textAlign !== 'left' && textAlign !== 'center' && textAlign !== 'right') fail('Invalid live text alignment: ' + id)
+  return {
+    text: t.text, family: matching(t.family, /^[\p{L}\p{N} _-]{1,80}$/u, id + ' family'),
+    fontSha256: digest(t.fontSha256, id + ' font'),
+    left: t.left, top: t.top, width: t.width, height: t.height,
+    ...(Object.hasOwn(t, 'fontStyle') ? { fontStyle: readFontStyle(t.fontStyle, id) } : {}),
+    fontSize: real('fontSize', 4, 512), fontWeight: integer(t.fontWeight, 100, 900, id + ' weight'),
+    lineHeight: real('lineHeight', 0.7, 3), rotate: real('rotate', -180, 180),
+    color: matching(t.color, /^#[0-9a-fA-F]{6}$/, id + ' color'), textAlign,
+  }
+}
+
 type AssetKind = 'source' | 'rgba' | 'ordinary' | 'ink' | 'mask'
 type AssetCheck = MaterialV2Asset & { size?: MaterialV2Box; kind: AssetKind }
 
@@ -124,7 +176,7 @@ function readManifest(raw: unknown) {
   const inkIds = new Set<string>()
   const layers = fields.layers.map((rawLayer): MaterialV2Layer => {
     const data = object(rawLayer, 'layer', ['id', 'role', 'z', 'box', 'asset'],
-      ['photo', 'ink', 'original', 'replacementBox', 'borderMm', 'printRole'])
+      ['photo', 'ink', 'original', 'replacementBox', 'borderMm', 'printRole', 'backingId', 'photoMask', 'previewOnly', 'liveText', 'printGroup', 'cutOuterOnly'])
     const id = matching(data.id, layerId, 'layer ID')
     const z = integer(data.z, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, id + ' z-order')
     if (ids.has(id) || orders.has(z)) fail('Duplicate layer ID or z-order: ' + id)
@@ -135,13 +187,34 @@ function readManifest(raw: unknown) {
     if (Object.hasOwn(data, 'photo') !== (role === 'frame') || Object.hasOwn(data, 'ink') !== (role === 'typography') ||
         Object.hasOwn(data, 'replacementBox') !== (role === 'subject') ||
         (Object.hasOwn(data, 'borderMm') && role !== 'subject') ||
-        (Object.hasOwn(data, 'original') && role === 'background')) fail('Invalid role fields: ' + id)
+        (Object.hasOwn(data, 'original') && role === 'background') ||
+        Object.hasOwn(data, 'backingId') !== (role === 'mounted-photo') ||
+        Object.hasOwn(data, 'photoMask') !== (role === 'mounted-photo')) fail('Invalid role fields: ' + id)
     const placed = box(data.box, page, id + ' box')
-    const assetKind = role === 'typography' ? 'ink' : role === 'background' || role === 'subject' ? 'rgba' : 'ordinary'
+    const assetKind = role === 'typography' ? 'ink' : role === 'background' || role === 'subject' || role === 'mounted-photo' || data.previewOnly === true ? 'rgba' : 'ordinary'
     const layer: MaterialV2Layer = { id, role, z, box: placed, asset: ref(data.asset, id + ' asset', assetKind, placed) }
+    if (Object.hasOwn(data, 'liveText')) {
+      if (role !== 'typography') fail('Live text must be a typography layer: ' + id)
+      layer.liveText = readLiveText(data.liveText, id, placed)
+    }
+    // [TINIX] Simulated shadows remain available in Draw without becoming cut pieces.
+    if (Object.hasOwn(data, 'previewOnly')) {
+      if (role !== 'material' || data.previewOnly !== true) fail('Invalid preview-only material: ' + id)
+      layer.previewOnly = true
+    }
     if (Object.hasOwn(data, 'printRole')) {
       if (data.printRole !== 'base' && data.printRole !== 'raised') fail('Invalid print role: ' + id)
       layer.printRole = data.printRole
+    }
+    // [TINIX] Print metadata attaches to independent editor layers, never to the background or preview effects.
+    if (Object.hasOwn(data, 'printGroup')) {
+      const group = matching(data.printGroup, /^[A-Za-z0-9_-]{1,80}(?![\s\S])/, id + ' printGroup')
+      if (role === 'background' || layer.previewOnly) fail('Invalid ' + id + ' printGroup')
+      layer.printGroup = group
+    }
+    if (Object.hasOwn(data, 'cutOuterOnly')) {
+      if (typeof data.cutOuterOnly !== 'boolean' || role === 'background' || layer.previewOnly) fail('Invalid ' + id + ' cutOuterOnly')
+      layer.cutOuterOnly = data.cutOuterOnly
     }
     if (role === 'background' && (placed.x !== 0 || placed.y !== 0 || placed.width !== page.width || placed.height !== page.height)) {
       fail('Background must fill the page')
@@ -153,6 +226,10 @@ function readManifest(raw: unknown) {
       layer.photo = { box: photoBox, asset: ref(photo.asset, id + ' photo asset', 'rgba', photoBox),
         mask: ref(photo.mask, id + ' aperture mask', 'mask', photoBox) }
       if (Object.hasOwn(photo, 'original')) layer.photo.original = ref(photo.original, id + ' original photo', 'source')
+    }
+    if (role === 'mounted-photo') {
+      layer.backingId = matching(data.backingId, layerId, id + ' backing ID')
+      layer.photoMask = ref(data.photoMask, id + ' crop mask', 'mask', placed)
     }
     if (role === 'typography') {
       const ink = object(data.ink, id + ' ink', ['id', 'source', 'target'])
@@ -175,7 +252,17 @@ function readManifest(raw: unknown) {
     return layer
   })
   const ordered = [...layers].sort((left, right) => left.z - right.z)
-  const widgetIds = ordered.flatMap(layer => layer.ink ? [layer.ink.id, layer.ink.id + '-ink'] :
+  const usedBackings = new Set<string>()
+  for (const layer of ordered) {
+    if (layer.role !== 'mounted-photo') continue
+    const backing = ordered.find(row => row.id === layer.backingId)
+    if (!backing || backing.role !== 'material' || backing.previewOnly || usedBackings.has(backing.id) ||
+        backing.z >= layer.z || !fitsInside(layer.box, backing.box)) {
+      fail('Mounted photo requires a separate backing below it: ' + layer.id)
+    }
+    usedBackings.add(backing.id)
+  }
+  const widgetIds = ordered.flatMap(layer => layer.liveText ? [layer.id] : layer.ink ? [layer.ink.id, layer.ink.id + '-ink'] :
     layer.photo ? [layer.id, layer.id + '-photo', layer.id + '-rim'] : [layer.id])
   if (new Set(widgetIds).size !== widgetIds.length) fail('Layer IDs would collide in the editor')
   if (ordered[0].role !== 'background' || ordered.slice(1).some(layer => layer.role === 'background') ||

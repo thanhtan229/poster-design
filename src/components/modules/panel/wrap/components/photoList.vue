@@ -12,6 +12,9 @@
         v-for="(item, i) in state.list" :key="i + 'i'"
         :style="{ width: item.listWidth + 'px', marginRight: item.gap + 'px', cursor: canDrag ? 'grab' : 'pointer' }"
         class="list__img" draggable="false"
+        :title="props.showNames ? assetDisplayName(item) : undefined"
+        :tabindex="props.showNames ? 0 : undefined"
+        @keydown.enter.stop="select(i)"
         @mousedown="dragStart($event, i)"
         @mousemove="mousemove"
         @mouseup="mouseup"
@@ -30,6 +33,8 @@
             </el-image>
           </imageTip>
         </template>
+        <!-- [TINIX] Keep names visible when using this list as the asset library. -->
+        <span v-if="props.showNames && assetDisplayName(item)" class="photo-name">{{ assetDisplayName(item) }}</span>
       </div>
     </div>
     <div v-if="!props.isDone" v-show="state.loading" class="loading"><i class="el-icon-loading" /> {{ $t('common.loadingMore') }}</div>
@@ -42,12 +47,14 @@ import { reactive, watch, nextTick, ref } from 'vue'
 import DragHelper from '@/common/hooks/dragHelper'
 import setImageData, { TItem2DataParam } from '@/common/methods/DesignFeatures/setImage'
 import { IGetTempListData } from '@/api/home';
+import { assetDisplayName } from '@/utils/tinix/library-search' // [TINIX]
 
 type TProps = {
   listData: IGetTempListData[]
   edit?: Record<string, any>
   isDone?: boolean
   isShort?: boolean
+  showNames?: boolean // [TINIX]
   canDrag?: boolean
 }
 
@@ -95,7 +102,7 @@ const mousemove = (e: MouseEvent) => {
 
 watch(
   () => props.listData,
-  async (newList: IGetTempListData[], prevList: IGetTempListData[]) => {
+  async (newList: IGetTempListData[], prevList: IGetTempListData[] | undefined) => {
     const oldList = prevList || []
     if (newList.length <= 0) {
       state.list.length = 0
@@ -151,6 +158,7 @@ watch(
     state.list = state.list.concat(neatArr.flat(1))
     state.loading = false
   },
+  { immediate: true }, // [TINIX] Category cards may already have items when this list mounts.
 )
 
 async function getFatherWidth() {
@@ -218,6 +226,11 @@ defineExpose({
 </script>
 
 <style lang="less" scoped>
+.photo-name {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
 .img-list-wrap {
   height: 100%;
   overflow: auto;

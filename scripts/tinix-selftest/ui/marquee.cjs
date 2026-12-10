@@ -51,7 +51,8 @@ module.exports = async function (context) {
   assert.deepEqual(await selected(), [], 'An empty replacement region clears selection')
   const positions = await page.evaluate(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('widgetStore').dWidgets.map(w => [w.uuid, w.left, w.top]))
   assert.deepEqual(positions.slice(0, 4), [['test-bg', 0, 0], ['test-a', 100, 100], ['test-b', 240, 100], ['test-c', 400, 100]], 'Marquee gestures never move layers')
-  await drag(50, 400, 75, 425, [])
+  // [TINIX] Drag inside the exposed background, above the artboard controls and photo strip.
+  await drag(200, 250, 225, 275, [])
   const background = await page.$eval('[id="test-bg"]', el => ({ left: parseFloat(el.style.left), top: parseFloat(el.style.top) }))
   assert(background.left > 0 && background.top > 0, 'Ordinary drag still moves the background')
   await drag(80, 80, 320, 180)

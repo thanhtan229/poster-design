@@ -9,10 +9,12 @@ function compileModule(name, moduleKind = ts.ModuleKind.ESNext) {
   return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: moduleKind } }).outputText
 }
 
-async function verifyFillFallback() {
+async function verifyFillFallback(preset) {
   const calls = []
   const subjectFrame = { left: 0, top: 0, width: 100, height: 140 }
-  const subject = { uuid: 'subject', type: 'w-image', templateRole: 'subject', templateBorderMm: 1, subjectFrame }
+  // [TINIX] The old 0.7 mm allowance is independent of the 1 mm test preset.
+  const subject = { uuid: 'subject', type: 'w-image', templateRole: 'subject', templateBorderMm: 0.7, subjectFrame }
+  if (preset) subject.subjectBorder = preset
   const photo = { uuid: 'f01', type: 'w-image', templateRole: 'photo', imgUrl: 'f01.png' }
   const store = { dWidgets: [subject, photo], dActiveElement: { ...subject }, updateDWidgets: () => calls.push('history') }
   const notice = Object.assign(() => ({ close() {} }), {
@@ -22,6 +24,9 @@ async function verifyFillFallback() {
   })
   const source = new Blob(['original'])
   const output = new Blob(['cutout'], { type: 'image/png' })
+  const canvas = { dPage: { dpi: 254 }, dCurrentPage: 0 }
+  const styles = {}
+  new Function('exports', compileModule('sticker-style', ts.ModuleKind.CommonJS))(styles)
   const modules = {
     'element-plus': { ElMessage: notice },
     '@/languages': { default: { global: { t: key => key } } },
@@ -31,7 +36,7 @@ async function verifyFillFallback() {
       return { url: 'subject-output.png' }
     } } } },
     '@/store': {
-      useCanvasStore: () => ({ dPage: { dpi: 254 }, dCurrentPage: 0 }),
+      useCanvasStore: () => canvas,
       useWidgetStore: () => store,
       useHistoryStore: () => ({ changeHistory: ({ inversePatches }) => {
         assert.deepEqual(inversePatches[0].path, [0, 'layers', 0, 'imgUrl'])
@@ -54,10 +59,12 @@ async function verifyFillFallback() {
         return output
       },
     },
-    './sticker-apply': { applyStickerBorder: async (layer, mm, dpi) => {
+    './sticker-style': styles,
+    './sticker-apply': { applyStickerBorder: async (layer, border, dpi) => {
       assert.notEqual(layer, subject)
+      assert.deepEqual(layer.subjectBorder, preset)
       assert.equal(layer.imgUrl, 'subject-output.png')
-      assert.deepEqual([mm, dpi], [1, 254])
+      assert.deepEqual([border, dpi], [preset || { style: 'solid', color: '#ffffff', mm: 0.7 }, 254])
       calls.push('border')
     } },
     './subject-alpha': { prepareSubjectImage: async (input, segment) => {
@@ -73,11 +80,13 @@ async function verifyFillFallback() {
     return { ok: true, blob: async () => source }
   })
   assert.equal(await exports.fillSubjectFrame('subject', { url: 'web.jpg', hq: 'original.jpg' }), true)
-  assert.deepEqual(calls, ['BiRefNet', 'warning', 'U2-Net', 'border', 'history', 'undo'])
+  const borderCalls = preset?.style === 'none' ? [] : ['border']
+  assert.deepEqual(calls, ['BiRefNet', 'warning', 'U2-Net', ...borderCalls, 'history', 'undo'])
   assert.equal(subject.imgUrl, 'subject-output.png')
   assert.deepEqual(subject.subjectFrame, subjectFrame)
   assert.equal(subject.fit, 'fill')
-  assert.equal(subject.top + subject.height, 126)
+  assert.deepEqual(subject.subjectBorder, preset)
+  assert.equal(subject.top + subject.height, 129)
   assert.deepEqual(store.dActiveElement, subject)
   assert.equal(photo.imgUrl, 'f01.png')
   return calls
@@ -85,6 +94,8 @@ async function verifyFillFallback() {
 
 async function main() {
   const fallback = await verifyFillFallback()
+  await verifyFillFallback({ style: 'cotton', color: '#eadcc3', mm: 1 })
+  await verifyFillFallback({ style: 'none', color: '#ffffff', mm: 0 })
   const dependency = 'data:text/javascript;base64,' + Buffer.from(compileModule('cutout-workspace')).toString('base64')
   const code = compileModule('subject-alpha').replace("'./cutout-workspace'", JSON.stringify(dependency))
   const moduleUrl = 'data:text/javascript;base64,' + Buffer.from(code).toString('base64')

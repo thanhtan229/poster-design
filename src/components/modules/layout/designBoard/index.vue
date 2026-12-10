@@ -11,7 +11,7 @@
     <div v-if="needTools && printSelection.active && printSelection.clean" class="print-preview-banner">Xem nền sạch · các cụm cắt nổi tạm ẩn <button @click="printSelection.clean=false">Xem thành phẩm</button></div>
     <div v-if="needTools" id="tinix-ruler-toolbar" />
     <div v-if="needReference" id="tinix-reference-toolbar" ref="referenceToolbar" /><!-- [TINIX] Panel above the canvas viewport. -->
-    <div id="main">
+    <div id="main" @dblclick="openCoveredPhoto"> <!-- [TINIX] Handle transparent frame paper. -->
     <div id="page-design" ref="page_design" :style="{ paddingTop: dPaddingTop + 'px', minWidth:  (dPage.width * dZoom) / 100 + (padding ?? dPresetPadding) * 2 + 'px' }">
       <div
         id="out-page"
@@ -85,7 +85,7 @@
 
 <script lang="ts" setup>
 import {printSelection} from '@/utils/tinix/print-selection'
-import {printUnits} from '@/utils/tinix/collage-print'
+import {printUnits, previewOnlyIds} from '@/utils/tinix/collage-print'
 import CutPieceReview from '@/components/business/ai-assistant/CutPieceReview.vue' // [TINIX]
 import ResizeTrimWarning from './comps/ResizeTrimWarning.vue' // [TINIX]
 import CollageReview from './comps/CollageReview.vue' // [TINIX]
@@ -94,6 +94,9 @@ import TemplatePhotoStatus from './comps/TemplatePhotoStatus.vue'
 import PhotoEditOverlay from '@/components/modules/widgets/wImage/PhotoEditOverlay.vue' // [TINIX]
 import { computed, onMounted, ref, watch } from 'vue'
 import { getTarget } from '@/common/methods/target'
+import { openPhotoEditFromCanvas } from '@/utils/tinix/photo-frame' // [TINIX]
+import { photoBehindTransparentPaper } from '@/utils/tinix/photo-double-click'
+import { isHandDrawnLibraryAsset } from '@/utils/tinix/hand-drawn-library' // [TINIX]
 import setWidgetData from '@/common/methods/DesignFeatures/setWidgetData'
 import { applyImageSource } from '@/utils/tinix/photo-source' // [TINIX]
 import { fillSubjectFrame, isSubjectFrame } from '@/utils/tinix/subject-fill' // [TINIX] khung tách nền
@@ -148,7 +151,8 @@ const dWidgets = computed(() => props.renderDWdigets ?? curWidgets.value)
 const dZoom = computed(() => props.zoom ?? curZoom.value)
 
 const printUnitList=computed(()=>printUnits(dWidgets.value))
-const raisedPrintIds=computed(()=>new Set(printUnitList.value.filter(u=>u.raised).flatMap(u=>u.ids)))
+// [TINIX] Clean print preview matches the production background.
+const raisedPrintIds=computed(()=>new Set([...previewOnlyIds(dWidgets.value), ...printUnitList.value.filter(u=>u.raised).flatMap(u=>u.ids)]))
 const highlightedPrintUnits=computed(()=>printUnitList.value.filter(u=>printSelection.selected.includes(u.id)))
 watch(()=>dActiveElement.value?.uuid,id=>{if(!printSelection.active||!id||id==='-1')return;const unit=printUnitList.value.find(u=>u.ids.includes(String(id)));if(unit)printSelection.selected=[unit.id]})
 let _dropIn: string | null = ''
@@ -252,6 +256,7 @@ async function drop(e: MouseEvent) {
   // e.stopPropagation()
   e.preventDefault()
   let { data: item, type } = JSON.parse(JSON.stringify(widgetStore.selectItem))
+  const handDrawn = item?.value && isHandDrawnLibraryAsset(item.value) // [TINIX]
   // 清除临时数据
   widgetStore.setSelectItem({})
   // store.commit('selectItem', {})
@@ -261,7 +266,8 @@ async function drop(e: MouseEvent) {
     return
   }
   // A single photo dropped on a marked slot replaces that slot before auto-layout handling.
-  if (type === 'image' && item?.value && (!Array.isArray(item.value.group) || item.value.group.length === 1)) {
+  // [TINIX] Hand-drawn material is an independent overlay even when dropped over a photo slot.
+  if (type === 'image' && item?.value && !handDrawn && (!Array.isArray(item.value.group) || item.value.group.length === 1)) {
     const canvas = document.getElementById(props.pageDesignCanvasId)
     const bounds = canvas?.getBoundingClientRect()
     const inCanvas = bounds && e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom
@@ -328,7 +334,7 @@ async function drop(e: MouseEvent) {
   // const half = { x: (this.dDragInitData.offsetX * this.dZoom) / 100, y: (this.dDragInitData.offsetY * this.dZoom) / 100 }
   setting.left = (lost ? lostX - half.x : e.layerX - half.x) * (100 / dZoom.value)
   setting.top = (lost ? lostY - half.y : e.layerY - half.y) * (100 / dZoom.value)
-  if (lost && type === 'image') {
+  if (lost && type === 'image' && !handDrawn) { // [TINIX] An ink drop also bypasses legacy image replacement.
     // 如果不从画布加入，且不是图片类型，则判断是否加入到svg中
     const target = await getTarget(eventTarget)
     if (!target) return
@@ -379,6 +385,17 @@ function getScreen() {
   //   width: pageDesignEl.offsetWidth,
   //   height: pageDesignEl.offsetHeight,
   // })
+}
+
+// [TINIX] A rim above the photo receives DOM events even in the fully transparent opening.
+async function openCoveredPhoto(event: MouseEvent) {
+  if (!needTools.value || widgetStore.dSelectWidgets.length > 1 || event.altKey || event.ctrlKey || event.metaKey) return
+  const target = event.target
+  if (!(target instanceof Element) || !target.closest('.canvas-content-clip, .moveable-area')) return
+  const canvas = document.getElementById(props.pageDesignCanvasId)
+  if (!canvas) return
+  const uuid = await photoBehindTransparentPaper(canvas, { x: event.clientX, y: event.clientY }, dWidgets.value)
+  if (uuid) await openPhotoEditFromCanvas(uuid)
 }
 
 async function handleSelection(e: MouseEvent) {

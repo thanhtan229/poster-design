@@ -13,7 +13,13 @@
     <ul v-if="state.showList" v-infinite-scroll="loadData" class="infinite-list" :infinite-scroll-distance="150" style="overflow: auto">
       <div class="list" :style="modelStyle.list">
         <imageTip v-for="(item, i) in state.bgList" :key="i + 'i'" :detail="item">
-          <el-image class="list__img" :src="item.thumb" fit="cover" lazy loading="lazy" @click.stop="selectItem(item)" @dragstart="dragStart($event, item)"></el-image>
+          <div>
+            <!-- [TINIX] Match the name shown for this asset in Chất liệu. -->
+            <el-image class="list__img" :src="item.thumb || item.url" fit="cover" lazy loading="lazy" @click.stop="selectItem(item)" @dragstart="dragStart($event, item)"></el-image>
+            <button v-if="assetDisplayName(item)" type="button" class="background-name" @click.stop="selectItem(item)">
+              {{ assetDisplayName(item) }}
+            </button>
+          </div>
         </imageTip>
       </div>
       <div v-show="state.loading" class="loading"><i class="el-icon-loading"></i> {{ $t('common.loadingMore') }}</div>
@@ -25,6 +31,7 @@
 <script lang="ts" setup>
 import { reactive, computed } from 'vue'
 import api from '@/api'
+import { assetDisplayName } from '@/utils/tinix/library-search' // [TINIX]
 
 import { ElImage } from 'element-plus'
 import { TGetImageListResult } from '@/api/material';
@@ -180,6 +187,17 @@ defineExpose({
 </script>
 
 <style lang="less" scoped>
+.background-name {
+  display: block;
+  width: 100%;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: #242f3e;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
 .wrap {
   width: 100%;
   height: 100%;

@@ -5,6 +5,7 @@
 import api from '@/api'
 import { recolorImage } from './image-recolor'
 import { applyStickerBorder } from './sticker-apply'
+import { stickerPreset } from './sticker-style'
 
 export type RecolorMeta = {
   originalUrl: string // ảnh trước khi đổi màu (ảnh chưa viền nếu có viền hình dán)
@@ -26,8 +27,9 @@ export function recolorSource(image: any): string {
 async function setContent(image: any, url: string, dpi: number) {
   const sb = image.stickerBorder
   if (sb) {
-    image.stickerBorder = { ...sb, baseUrl: url }
-    await applyStickerBorder(image, sb.mm, dpi)
+    const edit = { ...image, stickerBorder: { ...sb, baseUrl: url } }
+    await applyStickerBorder(edit, stickerPreset(sb), dpi)
+    Object.assign(image, edit)
   } else image.imgUrl = url
 }
 

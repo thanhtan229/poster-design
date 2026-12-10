@@ -1,11 +1,14 @@
-// [TINIX] Áp viền trắng hình dán lên một lớp ảnh: dựng PNG có viền, đổi ảnh + hộp lớp sao cho người đứng nguyên chỗ cũ,
+// [TINIX] Áp viền hình dán lên một lớp ảnh: dựng PNG có viền, đổi ảnh + hộp lớp sao cho người đứng nguyên chỗ cũ,
 // đặt cutInset/printInset để Cụm in và cắt nổi / đường cắt laser chạy đúng (xem collage-print.ts, cutPaths.ts).
 // Ảnh gốc chưa viền được giữ trong image.stickerBorder.baseUrl nên đổi bề dày bao nhiêu lần cũng không mất chất lượng.
 import api from '@/api'
 import { buildStickerBorder } from './sticker-border'
+import { stickerPreset, type StickerPaint, type StickerPreset } from './sticker-style'
 
 export type StickerBorderMeta = {
   mm: number
+  style?: StickerPaint['style']
+  color?: string
   baseUrl: string // ảnh tách nền chưa viền
   natW: number // kích thước ảnh gốc (px ảnh)
   natH: number
@@ -45,8 +48,10 @@ async function imageSize(url: string): Promise<{ w: number; h: number }> {
 }
 
 /** mm = 0: bỏ viền, trả ảnh và hộp về như trước khi áp viền */
-export async function applyStickerBorder(image: any, mm: number, dpi: number): Promise<void> {
+export async function applyStickerBorder(image: any, value: number | StickerPreset, dpi: number): Promise<void> {
   const sb: StickerBorderMeta | undefined = image.stickerBorder
+  const { mm, style, color } = typeof value === 'number' ? stickerPreset(null, value) : stickerPreset(value)
+  if (style === 'none' && !sb) return
   let baseUrl: string
   let natW: number
   let natH: number
@@ -66,7 +71,7 @@ export async function applyStickerBorder(image: any, mm: number, dpi: number): P
     box = { left: image.left, top: image.top, width: image.width, height: image.height, sx: image.width / size.w, sy: image.height / size.h }
   }
 
-  if (!(mm > 0)) {
+  if (style === 'none') {
     if (!sb) return
     image.imgUrl = sb.baseUrl
     image.left = box.left
@@ -82,10 +87,14 @@ export async function applyStickerBorder(image: any, mm: number, dpi: number): P
 
   const s = (box.sx + box.sy) / 2 // px trang trên mỗi px ảnh
   const borderPage = (mm * (dpi || 300)) / 25.4
-  const res = await buildStickerBorder(baseUrl, borderPage / s)
+  const res = await buildStickerBorder(baseUrl, borderPage / s, { style, color })
   const uploaded: any = await api.material.upload({ file: new File([res.blob], 'sticker-border.png', { type: 'image/png' }) }, () => undefined)
+    .catch((error: any) => {
+      const detail = error?.response?.data?.message || error?.response?.data?.msg || error?.message
+      throw new Error(detail ? `Không lưu được ảnh có viền: ${detail}` : 'Không lưu được ảnh có viền')
+    })
   const url = uploaded?.url
-  if (!url) throw new Error('Không lưu được ảnh có viền')
+  if (!url) throw new Error(uploaded?.message || uploaded?.msg || 'Không lưu được ảnh có viền')
 
   // hộp mới: cùng tâm với hộp ảnh gốc cộng độ lệch của ảnh có viền, để người không xê dịch
   const dx = (res.offX + res.outW / 2 - natW / 2) * box.sx
@@ -102,7 +111,7 @@ export async function applyStickerBorder(image: any, mm: number, dpi: number): P
   image.width = width
   image.height = height
   // image.origin (nếu có) chỉ có tác dụng khi imgUrl === origin.proxy (photo-source.ts hasOriginal) nên không ảnh hưởng ảnh có viền
-  image.stickerBorder = { mm, baseUrl, natW, natH, offX: res.offX, offY: res.offY, outW: res.outW, outH: res.outH } as StickerBorderMeta
-  image.cutInset = borderPage / 2 // đường cắt laser nằm giữa viền trắng
+  image.stickerBorder = { mm, style, color, baseUrl, natW, natH, offX: res.offX, offY: res.offY, outW: res.outW, outH: res.outH } as StickerBorderMeta
+  image.cutInset = borderPage / 2 // đường cắt laser nằm giữa viền
   image.printInset = res.margin * s // đệm trong suốt ngoài viền không tính vào hộp cắt
 }

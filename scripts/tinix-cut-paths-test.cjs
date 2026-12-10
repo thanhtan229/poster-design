@@ -1,5 +1,7 @@
 // [TINIX] Kiểm thử offline đường cắt laser (service/src/tinix/cutPaths.ts) và dấu căn của bộ xếp (collage-print.ts) bằng hình có đáp án biết trước.
 const assert = require('node:assert/strict')
+// [TINIX] Use the service compiler for the geometry modules' extensionless imports.
+require('../service/node_modules/ts-node').register({ project: require.resolve('../service/tsconfig.json'), transpileOnly: true })
 const { alphaFromRenders, signedDistance, traceLevel, buildCutSvg, simplifyClosed, polygonArea } = require('../service/src/tinix/cutPaths.ts')
 const { planCollagePrint, markCorners, MARK } = require('../src/utils/tinix/collage-print.ts')
 
@@ -106,4 +108,62 @@ const perimeter = (pts) => pts.reduce((s, p, i) => s + Math.hypot(pts[(i + 1) % 
   const sq = []; for (let i = 0; i <= 100; i++) sq.push([i, 0]); for (let i = 1; i <= 100; i++) sq.push([100, i]); for (let i = 99; i >= 0; i--) sq.push([i, 100]); for (let i = 99; i >= 1; i--) sq.push([0, i])
   const s = simplifyClosed(sq, 0.5); assert.ok(s.length <= 6, `vuông còn ${s.length} đỉnh`); near(Math.abs(polygonArea(s)), 10000, 50, 'diện tích')
 }
-console.log('PASS cut-paths: alpha từ hai lần dựng, đường viền đúng mm, lùi theo từng mảnh, lỗ và nhiễu, dấu căn, bộ xếp (bật/tắt, lề, không vào placements)')
+
+// [TINIX] Explicit export inset overrides per-layer defaults, preserves holes and measures after rotation.
+{
+  const { buildCutPieces, contourBounds, insetRegion } = require('../service/src/tinix/printCutGeometry.ts')
+  const { buildAssemblyGuide } = require('../service/src/tinix/printAssembly.ts')
+  const { parseSvgInset } = require('../src/utils/tinix/collage-print.ts')
+  assert.deepEqual(['', '0', '0,2', '0.3', ',5'].map(parseSvgInset), [undefined, 0, 0.2, 0.3, 0.5])
+  for (const value of ['0,2.3', '-1', '6', 'NaN', [], true]) assert(Number.isNaN(parseSvgInset(value)))
+  const placement = { ...place(20, 20, 205, 120, 30), unitId: 'diamond', sheet: 0 }
+  const alpha = blank()
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (Math.abs(x + 0.5 - 100) + Math.abs(y + 0.5 - 80) < 43) alpha[y * W + x] = 255
+    if (Math.abs(x + 0.5 - 100) + Math.abs(y + 0.5 - 80) < 10) alpha[y * W + x] = 0
+  }
+  const options = { alpha, width: W, height: H, dpi: DPI, placements: [placement] }
+  const names = new Map([['diamond', 'Mảnh xoay']])
+  const original = buildCutPieces(options, [placement], 0, names)[0].regions[0]
+  assert.equal(original.length, 2)
+  // The 45° side is a line of constant x+y. Its perpendicular moves by the requested amount.
+  const edge = path => Math.max(...path.map(([x, y]) => x + y)) / Math.SQRT2 / 10
+  for (const mm of [0.2, 0.3, 0.5]) {
+    const cut = buildCutPieces(options, [placement], mm, names)[0].regions[0]
+    near(edge(original[0]) - edge(cut[0]), mm, 0.01, 'diagonal inset in mm')
+    near(edge(cut[1]) - edge(original[1]), mm, 0.02, 'hole expands in mm')
+  }
+  placement.cutOuterOnly = true
+  const piece = buildCutPieces(options, [placement], 0.3, names)[0]
+  const cut = piece.regions[0]
+  assert.equal(cut.length, 1)
+  near(edge(cut[0]) - edge(insetRegion(cut, 2, 10)[0][0]), 2, 0.02, 'guide is measured from final cut')
+  const global = { width: W, height: H }
+  const draw = { global, layers: [{ uuid: 'diamond', left: 32, top: 46 }] }
+  const sheet = { global, layers: [{ uuid: 'diamond', left: 20, top: 20 }] }
+  const unit = { id: 'diamond', name: 'Mảnh xoay', ids: ['diamond'] }
+  const assembly = buildAssemblyGuide([{ global, layers: [] }, sheet, draw], [unit], [piece], DPI)
+  assert.deepEqual(assembly.rows.map(r => [r.number, r.sheet]), [['01', 1]])
+  const overlay = assembly.overlays[0].toString()
+  const dash = /<path d="([^"]+)"/.exec(overlay)[1]
+  const coords = [...dash.matchAll(/(-?\d+\.\d+) (-?\d+\.\d+)/g)].map(m => [Number(m[1]), Number(m[2])])
+  near(edge(coords) - edge(cut[0]), (12 + 26) / Math.SQRT2 / 10 - 2, 0.02, 'translated guide keeps the rotated edge')
+  assert.equal(assembly.overlays[2], undefined)
+
+  const narrow = blank()
+  rect(narrow, 40, 58, 152, 68)
+  const narrowOptions = { ...options, alpha: narrow }
+  const narrowPiece = buildCutPieces(narrowOptions, [placement], 0.2, names)[0]
+  const warning = buildAssemblyGuide([{ global, layers: [] }, sheet, draw], [unit], [narrowPiece], DPI)
+  assert.match(warning.rows[0].warnings[0], /quá hẹp/)
+  assert.equal(warning.rows[0].number, '01')
+  assert.equal(warning.overlays[0], undefined)
+  assert.throws(() => buildCutPieces(narrowOptions, [placement], 0.5, names), /Mảnh xoay.*giảm khoảng lùi/)
+
+  const joined = blank()
+  rect(joined, 40, 30, 80, 91); rect(joined, 101, 30, 150, 91); rect(joined, 80, 57, 101, 65)
+  assert.throws(() => buildCutPieces({ ...options, alpha: joined }, [placement], 0.5, names), /Mảnh xoay.*giảm khoảng lùi/)
+  assert(contourBounds(cut[0]).right > contourBounds(cut[0]).left)
+}
+
+console.log('PASS cut-paths: alpha, SVG 1:1, lỗ, dấu căn, sơ đồ ráp và kiểm mảnh hẹp')

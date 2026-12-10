@@ -14,191 +14,128 @@
  * @LastEditTime: 2024-08-14 18:49:06
 -->
 <template>
-  <div class="wrap">
-    <!-- <div class="search__wrap">
-      <el-input v-model="searchValue" placeholder="输入关键词搜索" class="input-with-select">
-        <template #append>
-          <el-button><i class="iconfont icon-search"></i></el-button>
-        </template>
-      </el-input>
-    </div>
-    <el-divider content-position="left">推荐组件</el-divider> -->
-    <classHeader v-show="!state.currentCategory" :types="state.types" @select="selectTypes">
+  <!-- [TINIX] Search the current scope, or the whole tab from the category overview. -->
+  <div class="asset-library">
+    <search-header v-model="keyword" type="none" show-clear :has-query="!!query" @submit="search" />
+    <classHeader v-show="!showingResults" class="asset-library__overview" :types="categories" @select="selectCategory">
       <template v-slot="{ index }">
-        <div class="list-wrap">
-          <div v-for="(item, i) in state.showList[index]" :key="i + 'sl'" class="tinix-lib-cell" draggable="false" @mousedown="dragStart($event, item)" @mousemove="mousemove" @mouseup="mouseup" @click.stop="selectItem(item)" @dragstart="dragStart($event, item)">
-            <el-image class="list__img-thumb" :src="item.cover" fit="contain" lazy loading="lazy"></el-image>
-            <LibraryItemMenu kind="comp" :item="item" @edit="openEdit" /><!-- [TINIX] sửa / nhân bản / xóa -->
-          </div>
+        <div class="asset-library__grid asset-library__grid--preview">
+          <LibraryAssetCard v-for="item in previews[index]" :key="item.id" :name="assetDisplayName(item) || $t('tinix.ui.library.defaultComp')"
+            :thumb="item.cover" :text-editability="item.textEditability || 'unknown'"
+            @start="dragStart($event, item)" @move="mousemove" @stop="mouseup" @select="selectItem(item)">
+            <LibraryItemMenu kind="comp" :item="item" @edit="openEdit" />
+          </LibraryAssetCard>
         </div>
       </template>
     </classHeader>
 
-    <ul v-if="state.currentCategory" v-infinite-scroll="load" class="infinite-list" :infinite-scroll-distance="150" style="overflow: auto">
-      <classHeader :is-back="true" @back="back">{{ state.currentCategory.name }}</classHeader>
-      <el-space fill wrap :fillRatio="30" direction="horizontal" class="list">
-        <div v-for="(item, i) in state.list" :key="i + 'i'" class="list__item tinix-lib-cell" draggable="false" @mousedown="dragStart($event, item)" @mousemove="mousemove" @mouseup="mouseup" @click.stop="selectItem(item)" @dragstart="dragStart($event, item)">
-          <LibraryItemMenu kind="comp" :item="item" @edit="openEdit" /><!-- [TINIX] -->
-          <!-- <edit-model :isComp="true" @action="action($event, item, i)"> -->
-          <el-image class="list__img" :src="item.cover" fit="contain" lazy loading="lazy" />
-          <!-- </edit-model> -->
-        </div>
-      </el-space>
-      <div v-show="state.loading" class="loading"><i class="el-icon-loading"></i> {{ $t('common.loadingMore') }}</div>
-      <div v-show="state.loadDone" class="loading">Đã tải hết</div>
-    </ul>
-    <LibraryInfoDialog v-model="editState.visible" kind="comp" :item="editState.item" /><!-- [TINIX] -->
+    <div v-if="showingResults" :key="session" v-infinite-scroll="load" class="asset-library__results"
+      :infinite-scroll-distance="150" :infinite-scroll-disabled="loading || done || failed">
+      <button v-if="category" type="button" class="asset-library__back" @click="selectCategory(null)">
+        <span aria-hidden="true">‹</span> {{ category.name }}
+      </button>
+      <div class="asset-library__grid">
+        <LibraryAssetCard v-for="item in items" :key="item.id" :name="assetDisplayName(item) || $t('tinix.ui.library.defaultComp')"
+          :thumb="item.cover" :text-editability="item.textEditability || 'unknown'"
+          @start="dragStart($event, item)" @move="mousemove" @stop="mouseup" @select="selectItem(item)">
+          <LibraryItemMenu kind="comp" :item="item" @edit="openEdit" />
+        </LibraryAssetCard>
+      </div>
+      <LibraryResultsStatus :loading="loading" :failed="failed" :empty="done && items.length === 0"
+        :can-clear="!!query" @retry="retry" @clear="search('')" />
+    </div>
+    <LibraryInfoDialog v-model="editState.visible" kind="comp" :item="editState.item" />
   </div>
 </template>
 
 <script lang="ts" setup>
-import { reactive, onMounted, onBeforeUnmount } from 'vue'
-import LibraryItemMenu from '@/components/business/library/LibraryItemMenu.vue' // [TINIX]
-import LibraryInfoDialog from '@/components/business/library/LibraryInfoDialog.vue' // [TINIX]
-import { LIBRARY_CHANGED } from '@/utils/tinix/library-api' // [TINIX]
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import LibraryAssetCard from '@/components/business/library/LibraryAssetCard.vue'
+import LibraryResultsStatus from '@/components/business/library/LibraryResultsStatus.vue'
+import LibraryItemMenu from '@/components/business/library/LibraryItemMenu.vue'
+import LibraryInfoDialog from '@/components/business/library/LibraryInfoDialog.vue'
+import { LIBRARY_CHANGED } from '@/utils/tinix/library-api'
+import { assetDisplayName, prepareLibraryDrag, useLibrarySearch } from '@/utils/tinix/library-search'
+import '@/components/business/library/asset-library.less'
 import api from '@/api'
-import getComponentsData from '@/common/methods/DesignFeatures/setComponents'
 import DragHelper from '@/common/hooks/dragHelper'
-import setItem2Data from '@/common/methods/DesignFeatures/setImage'
-import { TGetCompListResult, TGetTempDetail, TTempDetail } from '@/api/home'
 import { useControlStore, useCanvasStore, useWidgetStore } from '@/store'
 
-type TState = {
-  loading: boolean
-  loadDone: boolean
-  list: TGetCompListResult[]
-  searchValue: string
-  currentCategory: TGetCompListResult | null
-  types: {cate: string, name: string}[]
-  showList: TGetCompListResult[][]
-}
+import getComponentsData from '@/common/methods/DesignFeatures/setComponents'
+import setItem2Data from '@/common/methods/DesignFeatures/setImage'
+import type { TGetCompListResult, TTempDetail } from '@/api/home'
 
-// 拖拽效果相关
-const dragHelper = new DragHelper()
-let isDrag = false
-let startPoint = { x: 99999, y: 99999 }
-let tempDetail: TTempDetail | null = null
-// 缓存组件用以减少接口请求的次数
-const compsCache: any = {}
-const state = reactive<TState>({
-  loading: false,
-  loadDone: false,
-  list: [],
-  searchValue: '',
-  currentCategory: null,
-  types: [],
-  showList: [],
-})
+const canvasStore = useCanvasStore()
+const categories = ref<{ cate: string; name: string }[]>([])
+const previews = ref<TGetCompListResult[][]>([])
+const compsCache = new Map<number, Promise<TTempDetail>>()
+
+const { category, keyword, query, items, loading, done, failed, showingResults, session, load, reset, search, selectCategory, retry } =
+  useLibrarySearch<TGetCompListResult>(options => api.home.getCompList({ ...options, type: 1 }))
+
+async function loadTypes() {
+  const result = await api.home.getTemplateCategories(1)
+  const types = (result.list || []).filter(item => !item.hidden).map(item => ({ cate: item.name, name: item.name }))
+  const lists = await Promise.all(types.map(async ({ cate }) => {
+    const { list } = await api.home.getCompList({ type: 1, cate, page: 1, pageSize: 3 })
+    return list
+  }))
+  previews.value = lists
+  categories.value = types
+}
 
 const controlStore = useControlStore()
 const widgetStore = useWidgetStore()
-const dPage = useCanvasStore().dPage
-const pageOptions = { type: 1, page: 0, pageSize: 20 }
+const dragHelper = new DragHelper()
+let isDrag = false
+let startPoint = { x: 99999, y: 99999 }
 
-// [TINIX] menu "⋯": hộp sửa thông tin dùng chung; thư viện đổi (lưu đè / xóa / sửa) thì tải lại danh sách
-const editState = reactive<{ visible: boolean; item: any }>({ visible: false, item: null })
-const openEdit = (item: any) => {
+const editState = reactive<{ visible: boolean; item: TGetCompListResult | null }>({ visible: false, item: null })
+function openEdit(item: TGetCompListResult) {
   editState.item = item
   editState.visible = true
 }
-async function reloadLibrary(e: Event) {
-  if ((e as CustomEvent).detail?.kind !== 'comp') return
-  for (const k of Object.keys(compsCache)) delete compsCache[k] // bản lưu đè phải lấy dữ liệu mới
-  tempDetail = null
-  state.types = []
-  state.showList = []
-  await loadTypes()
-  if (state.currentCategory) await load(true)
+
+function reloadLibrary(event: Event) {
+  if ((event as CustomEvent).detail?.kind !== 'comp') return
+  compsCache.clear()
+  void loadTypes()
+  void reset()
 }
-onMounted(() => window.addEventListener(LIBRARY_CHANGED, reloadLibrary))
+onMounted(() => {
+  void loadTypes()
+  window.addEventListener(LIBRARY_CHANGED, reloadLibrary)
+})
 onBeforeUnmount(() => window.removeEventListener(LIBRARY_CHANGED, reloadLibrary))
 
-onMounted(() => loadTypes())
-async function loadTypes() {
-  if (state.types.length <= 0) {
-    // const types = await api.material.getKinds({ type: 3 })
-    const categoryRes: any = await api.home.getTemplateCategories(1)
-    state.types = Array.isArray(categoryRes?.list)
-      ? categoryRes.list.map((item: any) => ({ cate: item.name, name: item.name }))
-      : []
-    for (const iterator of state.types) {
-      const { list } = await api.home.getCompList({
-        type: 1,
-        cate: iterator.cate,
-      })
-      state.showList.push(list)
-    }
-  }
-}
-const mouseup = (e: MouseEvent) => {
-  e.preventDefault()
-  // setTimeout(() => {
-  isDrag = false
-  tempDetail = null
-  startPoint = { x: 99999, y: 99999 }
-  // }, 10)
-}
-
-const mousemove = (e: MouseEvent) => {
-  e.preventDefault()
-  if (e.x - startPoint.x > 2 || e.y - startPoint.y > 2) {
-    isDrag = true
-  }
-}
-
-const load = async (init: boolean = false) => {
-  if (init) {
-    state.list = []
-    pageOptions.page = 0
-    state.loadDone = false
-  }
-
-  if (state.loadDone || state.loading) {
-    return
-  }
-
-  state.loading = true
-  pageOptions.page += 1
-
-  const res = await api.home.getCompList({
-    ...pageOptions,
-    cate: state.currentCategory?.cate || state.currentCategory?.id,
-  })
-  if (init) {
-    state.list = res?.list
-  } else {
-    res?.list.length <= 0 && (state.loadDone = true)
-    state.list = state.list.concat(res?.list)
-  }
+const mouseup = (event: MouseEvent) => {
+  event.preventDefault()
   setTimeout(() => {
-    state.loading = false
-  }, 100)
+    isDrag = false
+    startPoint = { x: 99999, y: 99999 }
+  }, 10)
 }
 
-const selectTypes = (item: TGetCompListResult) => {
-  state.currentCategory = item
-  load(true)
+const mousemove = (event: MouseEvent) => {
+  event.preventDefault()
+  if (!event.buttons) return
+  if (Math.abs(event.x - startPoint.x) > 2 || Math.abs(event.y - startPoint.y) > 2) isDrag = true
 }
 
-const back = () => {
-  state.currentCategory = null
-}
-
-const dragStart = async (e: MouseEvent, { id, width, height, cover }: TGetCompListResult) => {
+const dragStart = async (e: MouseEvent, item: TGetCompListResult) => {
+  if (e.button !== 0) return
+  isDrag = false
   startPoint = { x: e.x, y: e.y }
-  // tempDetail = await api.home.getTempDetail({ id, type: 1 })
-  // let finalWidth = tempDetail.width
-  // 计算出拖拽到画布数值
-  const img = await setItem2Data({ width, height, url: cover })
+  const { id, width, height, cover } = item
+  const prepared = await prepareLibraryDrag(Promise.all([
+    setItem2Data({ width, height, url: cover }),
+    getCompDetail(id),
+  ]))
+  if (!prepared) return
+  const [img, tempDetail] = prepared
   dragHelper.start(e, img.canvasWidth)
-  tempDetail = await getCompDetail({ id, type: 1 })
-  if (Array.isArray(JSON.parse(tempDetail.data))) {
-    widgetStore.setSelectItem({ data: tagComp(JSON.parse(tempDetail.data), id), type: 'group' }) // [TINIX] nhớ mục gốc để lưu ngược
-    // store.commit('selectItem', { data: JSON.parse(tempDetail.data), type: 'group' })
-  } else {
-    widgetStore.setSelectItem({ data: JSON.parse(tempDetail.data), type: 'text' })
-    // store.commit('selectItem', { data: JSON.parse(tempDetail.data), type: 'text' })
-  }
+  const data = tagComp(JSON.parse(tempDetail.data), item)
+  widgetStore.setSelectItem({ data, type: Array.isArray(data) ? 'group' : 'text' })
 }
 
 const selectItem = async (item: TGetCompListResult) => {
@@ -208,11 +145,10 @@ const selectItem = async (item: TGetCompListResult) => {
   // store.commit('setShowMoveable', false) // 清理掉上一次的选择
   controlStore.setShowMoveable(false) // 清理掉上一次的选择
 
-  tempDetail = tempDetail || (await getCompDetail({ id: item.id, type: 1 }))
-  // let group = JSON.parse(tempDetail.data)
-  const group: any = tagComp(await getComponentsData(tempDetail.data), item.id) // [TINIX] nhớ mục gốc để lưu ngược
+  const tempDetail = await getCompDetail(item.id)
+  const group: any = tagComp(await getComponentsData(tempDetail.data), item)
   let parent: Record<string, any> = { x: 0, y: 0 }
-  const { width: pW, height: pH } = dPage
+  const { width: pW, height: pH } = canvasStore.dPage
 
   Array.isArray(group) &&
     group.forEach((element) => {
@@ -234,100 +170,29 @@ const selectItem = async (item: TGetCompListResult) => {
   }
 }
 
-/** [TINIX] gắn libraryRef vào nhóm gốc của thành phần (lớp chữ rời: gắn vào chính nó) */
-function tagComp(data: any, id: number) {
-  const ref0 = { kind: 'comp', id: Number(id) }
+/** [TINIX] Keep the catalog name and source reference on the inserted component. */
+function tagComp(data: any, item: TGetCompListResult) {
+  let root = data
   if (Array.isArray(data)) {
-    const g = data.find((w: any) => w && w.type === 'w-group')
-    if (g) g.libraryRef = ref0
-  } else if (data && typeof data === 'object') data.libraryRef = ref0
+    const groups = data.filter(layer => layer?.type === 'w-group')
+    root = groups.find(layer => String(layer.parent) === '-1') || groups[0]
+  }
+  if (root && typeof root === 'object') {
+    root.libraryRef = { kind: 'comp', id: Number(item.id) }
+    const name = assetDisplayName(item)
+    if (name) root.layerName = name
+  }
   return data
 }
 
-function getCompDetail(params: TGetTempDetail): Promise<TTempDetail> {
-  // 有缓存则直接返回组件数据，否则请求获取数据
-  return new Promise((resolve) => {
-    if (compsCache[params.id]) {
-      resolve(compsCache[params.id])
-    } else
-      api.home.getTempDetail(params).then((res: any) => {
-        resolve(res)
-        compsCache[params.id] = res // 缓存请求的组件数据
-      })
+function getCompDetail(id: number): Promise<TTempDetail> {
+  const cached = compsCache.get(id)
+  if (cached) return cached
+  const request = api.home.getTempDetail({ id, type: 1 }).catch(error => {
+    if (compsCache.get(id) === request) compsCache.delete(id)
+    throw error
   })
+  compsCache.set(id, request)
+  return request
 }
-
-defineExpose({
-  load,
-  back,
-  selectTypes,
-  mouseup,
-  mousemove,
-  dragStart,
-  selectItem,
-})
 </script>
-
-<style lang="less" scoped>
-.wrap {
-  width: 100%;
-  height: 100%;
-}
-
-.search__wrap {
-  padding: 1.4rem 1rem 0.8rem 1rem;
-}
-
-.infinite-list {
-  height: 100%;
-  padding-bottom: 150px;
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* IE 10+ */
-}
-.infinite-list::-webkit-scrollbar {
-  display: none; /* Chrome Safari */
-}
-.list {
-  width: 100%;
-  // padding: 20px 0 0 10px;
-  padding: 3.1rem 0 0 1rem;
-  gap: 0 !important;
-  &__item {
-    overflow: hidden;
-    background: #f8fafc;
-    margin-bottom: 8px;
-    margin-right: 8px;
-  }
-  &__img {
-    cursor: grab;
-    width: 142px;
-    height: 142px;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  &__img-thumb {
-    cursor: grab;
-    width: 90px;
-    height: 90px;
-    background: #f8fafc;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  &__img:hover,
-  &__img-thumb:hover {
-    background: rgba(0, 0, 0, 0.05);
-  }
-}
-
-.loading {
-  padding-top: 1rem;
-  text-align: center;
-  font-size: 14px;
-  color: #999;
-}
-.list-wrap {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 1.8rem;
-}
-</style>

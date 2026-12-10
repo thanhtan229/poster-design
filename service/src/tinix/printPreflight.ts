@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import {filePath} from '../configs'
+import {printUnits} from '../../../src/utils/tinix/collage-print' // [TINIX]
 const sharp=require('sharp')
 export type PrintIssue={severity:'error'|'warning';message:string}
 /** Inspect actual source assets, not thumbnails. No external URL downloads. */
@@ -33,7 +34,11 @@ export async function preflightPrint(layout:any):Promise<PrintIssue[]>{
    const effective=Math.min(meta.width/w.width,meta.height/w.height)*dpi/zoom
    if(effective<150)issues.push({severity:'warning',message:`${label}: độ phân giải hiệu dụng khoảng ${Math.round(effective)} DPI, có thể thiếu nét.`})
   }
-  if(w.printRole==='raised'&&Math.min(w.width,w.height)*25.4/dpi<5)issues.push({severity:'warning',message:label+': mảnh nhỏ hơn 5 mm, có thể khó cắt thủ công.'})
+ }
+ // [TINIX] Size warnings describe physical cut pieces, including groups with small printed details.
+ for(const unit of printUnits(layout.layers)){
+  const size=Math.min(unit.bounds.width,unit.bounds.height)*25.4/dpi
+  if(unit.raised&&size>0&&size<5)issues.push({severity:'warning',message:unit.name+': mảnh nhỏ hơn 5 mm, có thể khó cắt thủ công.'})
  }
  return issues
 }

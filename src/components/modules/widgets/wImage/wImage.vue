@@ -46,7 +46,7 @@
 <script lang="ts" setup>
 import ImageSurface from './ImageSurface.vue'
 import RotatedCover from './RotatedCover.vue' // [TINIX]
-import { frameRotation, unrotateDelta, canEditPhoto, enterPhotoEdit, isFitPhotoFrame } from '@/utils/tinix/photo-frame' // [TINIX]
+import { frameRotation, unrotateDelta, canEditPhoto, openPhotoEditFromCanvas, isFitPhotoFrame } from '@/utils/tinix/photo-frame' // [TINIX]
 import { imageFilterStyle, imageFrameStyle, resolveLinkedImage } from '@/utils/tinix/image-effects'
 
 // 图片组件
@@ -142,15 +142,7 @@ const rotated = computed(() => frameRotation(props.params) !== 0) // [TINIX]
 async function onFrameDblclick(e: MouseEvent) {
   if (isDraw.value || cropEdit.value || widgetStore.dSelectWidgets.length > 1 || !canEditPhoto(props.params)) return
   e.stopPropagation()
-  const wait = (ms: number) => new Promise((r) => { setTimeout(r, ms) })
-  // Lần nhấp trước của cú nhấp đúp có thể vẫn đang chọn (selectWidget đặt dActiveElement trong setTimeout): chờ xong rồi mới chọn khung.
-  await wait(30)
-  if (dActiveElement.value?.uuid !== props.params.uuid) {
-    widgetStore.selectWidget({ uuid: props.params.uuid })
-    for (let i = 0; i < 20 && dActiveElement.value?.uuid !== props.params.uuid; i++) await wait(10)
-    if (dActiveElement.value?.uuid !== props.params.uuid) return
-  }
-  enterPhotoEdit(props.params.uuid)
+  await openPhotoEditFromCanvas(props.params.uuid) // [TINIX] Share selection settling with canvas pass-through.
 }
 
 watch(

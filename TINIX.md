@@ -1,5 +1,13 @@
 # TinixPoster — hiệu ứng ảnh và nền liên kết
 
+## Bề mặt in của Hand-drawn
+
+[TINIX] Sau khi kéo nét Hand-drawn, editor so alpha của nét với ảnh, lề khung và giấy bên dưới theo thứ tự vẽ. Phép dò dùng phép biến đổi của canvas, mask và phần ảnh đã crop. Bóng xem trước bị loại khỏi các bề mặt. Các vùng thuộc cùng cụm in được tính chung. Nếu cụm có độ phủ cao nhất khác cụm hiện tại, editor hiện nút chuyển, danh sách bề mặt và nút giữ.
+
+Trong **Thiết lập → Bề mặt in**, chọn bề mặt hoặc **In trên nền trang**, rồi xác nhận. Editor ghi `printGroup` và `printRole` vào nhóm nét và lớp con trong cùng một bước hoàn tác. Bộ in ưu tiên tên và vai trò của mảnh mang nét. Dữ liệu nhận diện Hand-drawn đến từ `materialInkSource.id` theo quy ước `Hnn_…` có sẵn trong Material v2.
+
+[TINIX] Khi chèn Sticker Hand-drawn, editor nhận diện bộ qua metadata `collection` hoặc tiền tố tên hiển thị bộ sưu tập `Hand-drawn · …` trong catalog cũ. Cả bấm và kéo thả đều lưu `materialCollection` trên lớp mới. Thả nét trên một khung ảnh tạo lớp riêng để người dùng chọn bề mặt in.
+
 ## Kiểm tra tự động trên GitHub
 
 [TINIX] Workflow `.github/workflows/tinix-ci.yml` chạy trên PR vào `main` và sau mỗi lần cập nhật `main`. Runner Ubuntu dùng Node 24, cài phụ thuộc từ hai lockfile và chạy lint, kiểm kiểu Vue/service, Vite build và `npm run tinix:test`. Bộ test dùng dữ liệu tạm và bao gồm xuất lại cùng tờ JPG sau HTTP 408. Các bài cần trình duyệt dùng Chrome cài sẵn trên runner để tương thích với sandbox của Ubuntu 24.04. Xem kết quả ở tab **Checks** của PR.
@@ -821,6 +829,106 @@ QA dựng ngược ghép nền PNG bán trong suốt lên trắng như bộ nh�
 `npm run tinix:sync-windows-fonts -- --dry-run` xem trước; `npm run tinix:sync-windows-fonts` cài các font chưa đăng ký cùng tên vào tài khoản Windows hiện tại. Lệnh quét `service/static/fonts` (TTF, OTF, WOFF, WOFF2, kể cả thư mục con), chuyển WOFF/WOFF2 sang TTF/OTF, không ghi đè font đã có hoặc xóa font. Cần Python cùng `fontTools` và `brotli`; font trùng tên được bỏ qua, kể cả khi nội dung khác. Nếu ứng dụng chưa thấy font mới, đóng và mở lại ứng dụng. `TINIX_FONT_DIR` cho phép chọn thư mục nguồn khác khi kiểm thử. Lệnh `tinix:winfonts` hiện có đi theo chiều ngược lại, từ Windows vào TinixPoster.
 
 Sau khi thêm font thành công trong Quản lý font, thông báo gợi ý lệnh đồng bộ Windows và lưu ý font từ URL ngoài cần có tệp cục bộ; chỉnh font không hiện thông báo. Đồng bộ hỗ trợ cả WOFF tải lên từ giao diện, chuyển thành TTF/OTF trước khi cài.
+
+## Tìm và chọn asset trong thư viện
+
+- [TINIX] Enter và nút kính lúp gửi cùng một form trong Chất liệu, Chữ và Ảnh. Trước đây ô tìm chỉ cập nhật v-model, callback Chất liệu thay danh mục thật bằng tiêu đề kết quả và `design/material` bỏ qua tham số tìm. API chuẩn hóa chữ hoa/thường, dấu tiếng Việt (gồm đ/Đ) và khoảng trắng. Chất liệu và Ảnh tìm trên tên và tag hiện có rồi mới phân trang, Chữ tìm trên tiêu đề thành phần trước khi phân trang. Mỗi lần tìm hoặc xóa từ khóa quay về trang 1 của phạm vi đang mở. Phản hồi cũ không được ghi vào phiên tìm mới.
+- [TINIX] Thẻ hiển thị tên catalog và phần Thiết lập → Thư viện tra cứu tên theo mã thành phần hoặc cặp danh mục/URL gốc, kể cả với bản thiết kế cũ. Khi chèn, Layer dùng tên catalog. Thẻ mask dùng nền xám riêng, lề 10 px và `object-fit: contain`. Canvas tiếp tục dùng URL gốc làm mặt nạ.
+- [TINIX] API danh sách Chữ trả thêm trạng thái dựa trên cấu trúc lớp. `w-text` là chữ live (cờ `editable` chỉ là trạng thái soạn hiện tại). Chữ ảnh nhận diện bằng vai trò chữ của lớp hoặc cặp UUID `fixed-label-…` / `fixed-label-…-image` có quan hệ cha–con trong dữ liệu bảng chữ cố định cũ. Thành phần có cả hai loại được ghi là sửa được một phần. Ảnh giấy đi cùng chữ live không làm đổi nhãn. Dữ liệu thiếu dấu hiệu có nhãn chưa xác định.
+- [TINIX] `npm run tinix:test-ui -- library` chạy ba ca hồi quy trên Chromium với catalog tổng hợp trong SQLite tạm. Ca tìm kiếm đi qua API thật của nhánh và kiểm mục thứ 41, hai cách gửi và việc xóa từ khóa. Ca mask kiểm pixel của cả ba dáng trắng. Ca chữ mở bảng giấy từ thư viện và sửa lớp chữ ngay trên canvas. Kết quả từng ca nằm trong `.runtime/ui-tests/results.json`. Ca kéo nền cũ dùng điểm nằm trên vùng canvas trống để tránh thanh ảnh và nút điều khiển artboard.
+
+## Kiểm thử giao diện khung ảnh
+
+- [TINIX] `npm run tinix:test-ui -- image-frame` dùng nhấp đúp thật trên canvas để mở chế độ chỉnh ảnh. Ca kiểm kéo khung bên ngoài chế độ chỉnh và kiểm riêng kéo ảnh, phóng bằng tay nắm góc, xoay, đổi cách vừa ảnh, đặt lại và thoát. Ca cũng kiểm hoàn tác phóng ảnh bằng bàn phím và luồng vai trò ảnh liên kết. Lệnh `npm run tinix:test-ui` chạy ca `image-frame/double-click-edit` trong cùng runner. Trạng thái và `durationMs` của ca được ghi vào `.runtime/ui-tests/results.json` ngay cả khi chạy riêng hoặc khi ca thất bại.
+
+- [TINIX] Ca `undo/feedback` giả lập bộ hẹn giờ 8 giây của thông báo trong Chromium ở hai phép kiểm hover và tự đóng. Ca vẫn kiểm các thao tác hoàn tác, nút đóng thủ công và dữ liệu lớp. Kiểm thêm thông báo còn hiện ở 7.999 ms và tự đóng ở 8.000 ms. Các bộ hẹn giờ ngắn của giao diện tiếp tục chạy theo thời gian thực.
+
+- [TINIX] Ca `menu/menu` chờ menu con mở, menu lệnh đóng, trạng thái lớp render và vùng kéo chọn xuất hiện hoặc biến mất. Khi hoàn tác/làm lại, ca đợi trạng thái lớp và chọn trang hoàn tất trước thao tác kế tiếp. Các phép kiểm hiện có giữ nguyên. Cấu hình chờ này chỉ dùng cho ca `menu/menu`.
+
+## Nhấp đúp qua viền giấy của khung ảnh F02
+
+- [TINIX] Chromium gửi nhấp đúp tới hộp của ảnh viền dù pixel tại lòng khung trong suốt. Editor kiểm alpha tại điểm nhấp trên các lớp cùng nhóm, theo biến đổi hiện tại của canvas, rồi chỉ chuyển sang ảnh khi điểm đó nằm trong mask. Vùng viền đặc và vùng ngoài mask giữ cách xử lý cũ. Ca image-frame kiểm khung có xoay, cả ba vùng và thao tác chọn đúng lớp.
+
+- [TINIX] `node scripts/tinix-selftest/frame-photo-live.cjs --app http://127.0.0.1:7022 --db <poster.db> --out .runtime/frame-photo` kiểm hai mẫu catalog #74 và #75 trên bản frontend thử có luồng in. Runner mở cơ sở dữ liệu ở chế độ chỉ đọc và chặn các yêu cầu ghi hoặc xuất in. `latest.json` ghi `photo` và `printDialog` riêng cho mỗi mẫu. Mỗi bước có `status`, `durationMs` cho toàn bước và `openDurationMs` từ thao tác mở đến khi giao diện hiện hoặc hết hạn. Thời gian mở để `null` khi chưa thử thao tác. Nếu lỗi chuẩn bị làm cả bước không chạy, báo `BO_QUA` và để cả hai thời gian `null`.
+- [TINIX] Khi luồng in lỗi, `printDialog.failedOperation` ghi mã thao tác ổn định (`id`), tên thao tác (`label`), cờ `timedOut` và giới hạn chờ `timeoutMs` nếu thao tác có cấu hình. Báo cáo phân biệt các nút Xuất, Bộ tờ in cắt dán, Tiếp tục, lúc chờ hộp thoại hiện, các bước xác minh trong hộp thoại và bước đóng. Tên thao tác cũng xuất hiện trong `errors`.
+- [TINIX] Sau khi mở hộp thoại Xuất, F02 chờ nhóm định dạng đã hiện và có lựa chọn. Nếu thiếu “Bộ tờ in cắt dán”, bước `check-print-bundle-format` ghi `PRINT_BUNDLE_FORMAT_MISSING`, các định dạng đang có, và `timedOut: false`. Hết thời gian chờ danh sách và hết thời gian chờ khi bấm định dạng đã có vẫn được ghi ở các bước riêng.
+- [TINIX] `node --test scripts/tinix-selftest/frame-photo-formats.test.cjs` chạy hai ca Chromium nhanh với danh sách định dạng giả lập. Hai ca dùng cùng hàm kiểm và ghi kết quả của F02. Ca có định dạng chờ danh sách sẵn sàng rồi kiểm mở và đóng hộp thoại in. Ca thiếu định dạng kiểm mã lỗi, danh sách hiện có và cờ hết hạn. Lệnh không cần mở TinixPoster hay đọc catalog.
+- [TINIX] Bộ kiểm trước phát hành `npm run tinix:test` chạy cả hai ca nhanh F02 trong nhóm **F02: danh sách định dạng xuất in**. Workflow TinixPoster CI dùng cùng lệnh. Nếu một ca thất bại, nhóm F02 và toàn bộ lệnh báo lỗi.
+
+### Deploy frontend local và kiểm nhập Material v2
+
+[TINIX] Khi service TinixPoster đang phục vụ frontend ở `127.0.0.1:7001`, chạy tại thư mục gốc repo bằng PowerShell.
+
+```powershell
+$env:VITE_ENABLE_MATERIAL_V2 = 'true'
+npm run tinix:deploy-frontend
+```
+
+Lệnh build vào thư mục tạm, chép asset trước rồi thay `dist/index.html`. Mỗi lượt deploy ghi mã riêng trong HTML, kể cả khi nội dung build trùng bản trước. Dùng `-- --dist <thư-mục-thử>` để thử xuất sang thư mục khác. Khi service chạy mã có trình theo dõi, mỗi hash frontend mới kích hoạt một lượt kiểm, với `buildSha256` trong báo cáo khớp `deployedSha256` của lệnh deploy.
+
+Đặt đúng ZIP kiểm thử tại `.runtime/frame-photo-fixtures/locked-material.zip`. SHA-256 đã xác thực là `07564ff1a487e9a9d04186c8464e23f8610b132f2abdb8cf56fefabe4ccd31ec`. Nếu chưa có fixture local, lượt tự động ghi `BO_QUA` cho Material v2; F02 vẫn chạy. Lệnh thủ công `node scripts/tinix-selftest/frame-photo-live.cjs --material-v2` yêu cầu ZIP hợp lệ.
+
+Báo cáo tự động nằm ở `.runtime/frame-photo-7001-auto/latest.json` và thư mục `material-v2-history/` bên cạnh. `materialV2.importDurationMs` đo từ lúc chọn ZIP đến khi canvas tải xong; mỗi báo cáo ghi SHA ZIP, SHA frontend và kết quả đối chiếu catalog. Trình kiểm dùng phiên trình duyệt riêng và chặn yêu cầu ghi.
+
+## Preflight trước khi chuyển cổng production
+
+- [TINIX] `scripts/tinix-release-preflight.ps1` chọn một đường dẫn Node tuyệt đối. Lệnh kiểm tiến trình đang chạy và tiến trình con cùng trả đúng executable; đồng thời xác minh SHA index trên service thử localhost với DB và static tạm.
+- [TINIX] `scripts/tinix-release-requests.mjs` dùng chung phép phân loại với bộ kiểm trình duyệt khi phát hành A9. Chỉ POST rỗng đến đúng endpoint warmup cùng origin được phân loại là thao tác trong bộ nhớ. Preflight yêu cầu HTTP 204 và kiểm SHA của mọi tệp DB/static trước và sau.
+- [TINIX] Quy trình A9 cục bộ gọi preflight trước khi dừng listener production. Chạy `activate.ps1 -PreflightOnly` trong thư mục bàn giao cục bộ để chỉ kiểm candidate, hoặc gọi script PowerShell trong repo với `-ReleaseRoot`, `-IndexSha256` và `-Port`. Kết quả khác PASS chặn bước chuyển cổng.
+- [TINIX] Báo cáo preflight ghi `timingsMs.backendStartup` từ lúc gọi tiến trình backend đến khi service báo đã lắng nghe, và `timingsMs.rendererWarmup` từ lúc gửi POST đến khi đọc xong phản hồi HTTP 204. Hai số đo dùng đồng hồ đơn điệu và không gồm bước đối chiếu SHA.
+
+### Preflight font Material v2 cho Bản 05
+
+- [TINIX] Dùng lệnh phát hành Bản 05 dưới đây trước khi chuyển cổng. Lệnh luôn truyền `-MaterialV2ReviewRoot` vào preflight và yêu cầu kết quả đạt cho cả D01 và D04. Mặc định dùng `D:/TinixCreativeStudio/projects/STILL-HERE-001`. Nếu đặt hồ sơ ở máy khác, chỉ định `-MaterialV2ReviewRoot` với gốc dự án tại máy đó. Bản build cần bật `VITE_ENABLE_MATERIAL_V2=true`. Gốc dự án chứa ZIP trong `MATERIAL-V2-WINDOWS-QA-02` và Draw Owner trong `POLAROID-VI-REVIEW-05`. Hai tệp được ràng buộc bằng SHA-256.
+
+```powershell
+./scripts/tinix-release-material-v2-review05.ps1 -ReleaseRoot $releaseRoot -IndexSha256 $indexSha256 -Port 17207 -ReceiptPath $qaReceipt
+```
+
+- [TINIX] Khi đã được phép chuyển cổng, dùng cùng lệnh với `-ReceiptPath $qaReceipt -SwitchScript $activationScript` và cùng `-ReleaseRoot` / `-IndexSha256`. Biên nhận ghi đường dẫn importer Chromium thực tải cùng SHA-256 đối chiếu với HTTP mới và tệp build. Lệnh yêu cầu D01 và D04 đạt, rồi đọc lại SHA của `dist/index.html` và bundle importer ngay trước khi gọi script kích hoạt. Biên nhận thiếu chứng cứ bundle cần chạy lại Windows QA. Script kích hoạt nhận `-ReleaseRoot` và `-IndexSha256` đã xác minh.
+- [TINIX] `./scripts/tinix-release-material-v2-review05.test.ps1` chạy trên Windows CI. Bài kiểm dùng build tạm và script chuyển cổng mô phỏng. Build khớp phải gọi script một lần. Sửa riêng bundle và giữ nguyên SHA của index phải bị chặn, với số lần gọi thêm bằng 0.
+- [TINIX] Bài kiểm đọc ba hồ sơ font từ API production và xác nhận tệp font theo SHA. Backend cô lập phải trả lại hồ sơ giống hệt qua API trước khi Chromium nhập ZIP và render Draw 1×. Dữ liệu font thử chỉ nằm trong thư mục tạm của preflight.
+- [TINIX] Xem `materialV2Typography.regions.D01` và `D04` trong JSON. Mỗi vùng ghi số pixel có ít nhất một kênh RGB lệch trên 20 mức, giới hạn đã duyệt, MAE RGB thang 0–255 và lệch kênh lớn nhất. D01 đạt khi có tối đa 12.500 pixel lệch và D04 đạt khi có tối đa 4.100 pixel lệch. Chỉ cần một vùng vượt giới hạn, preflight trả `FAIL` và mã thoát khác 0, kèm báo cáo đo. Lỗi thiếu hoặc lệch hồ sơ, SHA, nhập ZIP hay Draw làm preflight thất bại. Preflight chung vẫn chạy được khi không chọn bài kiểm Bản 05.
+
+### Khởi động A9 bằng Node đã qua preflight
+
+- [TINIX] Khi bản A9 có marker `active`, launcher đọc `preflight-last.json`, kiểm đường dẫn và phiên bản Node rồi gọi ts-node trực tiếp bằng executable đó. Bản phát hành được giữ nguyên qua lần khởi động lại. Báo cáo preflight thiếu hoặc Node đổi phiên bản thì dừng khởi động A9.
+- [TINIX] Launcher mở watcher riêng cho bản A9 đã ghim. Watcher dùng bộ kiểm F02/Material v2 ở chế độ chỉ đọc và lưu báo cáo. Nó không quyết định phát hành, thay frontend hoặc ghi catalog. Launcher giữ đường khởi động hiện có cho checkout không ghim A9.
+
+### Kiểm bundle Chromium khi nhập GUI A9
+
+[TINIX] `scripts/tinix-a9-gui-check.mjs` kiểm ZIP A9 qua nút nhập v2, Save/Reopen và Draw. Bộ kiểm phát hiện URL script entry và importer từ phản hồi Chromium. Với mỗi script, SHA-256 của Chromium, phản hồi HTTP mới và tệp trong `dist` phải trùng. Index đang phục vụ cũng phải khớp tệp release trước và sau lượt kiểm.
+
+```powershell
+node scripts/tinix-a9-gui-check.mjs --app http://127.0.0.1:7033 `
+  --release $releaseRoot --out $qaOutput --archive $a9Zip `
+  --approved-draw $approvedDraw --review-lock $reviewLock `
+  --baseline $lockReceipt --db $protectedCatalogDb
+```
+
+[TINIX] `--release` trỏ tới gốc bản đang phục vụ, có `dist/index.html`. Biên nhận `--baseline` chứa `locks.zip`, `locks.draw`, `locks.reviewLock` và `catalog81` với `version`, `layoutSha256`, `rowSha256`. Catalog được mở chỉ đọc. Mỗi lượt tạo thư mục kết quả riêng dưới `--out`; nên đặt tại `.runtime/` vì bản Save/Reopen và Draw có thể chứa ảnh riêng tư.
+
+### Kiểm GUI A9 khi khởi động launcher
+
+[TINIX] Watcher của bản A9 đã ghim chạy một lượt kiểm GUI A9 sau khi frontend sẵn sàng, rồi tiếp tục theo dõi F02. Đặt `a9-gui-qa.json` cạnh thư mục `release` trong thư mục ghim cục bộ. Tệp cấu hình nhận bốn đường dẫn `archive`, `approved-draw`, `review-lock` và `baseline`; đường dẫn tương đối tính từ tệp cấu hình. Watcher lấy cổng, thư mục release và DB của chính service đang theo dõi.
+
+[TINIX] Báo cáo nằm ở `.runtime/a9-gui-<cổng>-auto/startup-*/startup.json` và dẫn đến báo cáo GUI chi tiết. Thiếu cấu hình ghi `SKIP`, lỗi ghi `FAIL`. Kết quả không điều khiển service, frontend hoặc rollback. Giữ cấu hình và toàn bộ thư mục kết quả ngoài Git.
+
+### Material v2 giữ kiểu chữ và cụm in
+
+- [TINIX] Build Windows QA tối thiểu `2.0.1-material-v2-qa.1` đọc `liveText.fontStyle`, `printGroup` và `cutOuterOnly`; bật `VITE_ENABLE_MATERIAL_V2=true` khi build. Kiểu nghiêng của nét chữ dùng thuộc tính CSS của widget chữ, độc lập với góc xoay lớp. Font thư viện được so SHA-256 trước khi mở.
+- [TINIX] Cụm in dùng các lớp độc lập theo z-order. Bộ xếp áp kiểu cắt ngoài cho toàn mảnh khi một lớp gốc cùng cụm khai báo true. Các lớp bóng chỉ xem trước bị loại khỏi tờ nền và tờ cắt. Draw thành phẩm vẫn giữ các lớp này.
+- [TINIX] Tái sử dụng đường xuất ráp đã dùng trong hồ sơ Windows Bản 05. `PrintBundle.vue`, khóa i18n và service xuất ảnh chuyển khoảng lùi SVG vào tác vụ xuất, rồi dùng đường cắt cuối để dựng nét đứt lùi 2 mm và đánh số trên nền/tờ cắt. Xem `docs/MATERIAL_V2_FORMAT.md` cho hợp đồng và tương thích.
+- [TINIX] `scripts/tinix-sample-draw-layers.mjs` chuẩn hóa các PNG ảnh độc lập bằng Draw 1× trên nền trong suốt. Tách ảnh và mask khi lấy mẫu slot, lưu SHA của PNG, thiết kế nguồn và frontend trong `sampling.json`. Bản PNG đã đúng kích thước giữ byte nguồn.
+- [TINIX] Khi tích hợp vào production, giữ chế độ chỉ xem trước trong hộp thoại Bộ in và trên canvas nền sạch, cờ lưu mẫu từ ZIP Material v2 cũ, chỗ dư cho chân chữ và cache contour gốc của bản Windows đang chạy. Bộ xếp vẫn áp cờ cắt ngoài ở cấp mảnh vật lý.
+
+## Viền SUBJECT khi thay ảnh
+
+- [TINIX] Editor lấy kiểu, độ dày và màu từ `subjectBorder` của từng ô khi thay ảnh. Các ô cũ dùng `templateBorderMm` nếu chưa có preset. Khung `subjectFrame` giữ vị trí neo.
+- `stickerBorder` lưu kiểu, màu, mm và nguồn PNG chưa viền. Viền cotton dùng tệp thớ tổng hợp `src/utils/tinix/assets/cotton-relief.png`. Gói dự án lưu cả ảnh viền lẫn nguồn để mở lại và sửa tiếp.
+- Trên mẫu có artwork SUBJECT đã ghép sẵn, editor lưu preset để áp lên lần thay ảnh tiếp theo.
+
+- [TINIX] Chạy `npm run tinix:test-ui:subject:live -- --app http://127.0.0.1:7001 --build <sha256-index> --archive <zip-A9> --out <thư-mục-mới>`. Thêm `--dist <dist>` để kiểm bản ứng viên với catalog chỉ đọc trước khi triển khai. Bài kiểm dùng bản sao #88 và PNG tổng hợp, thử cả preset cotton ngà 1 mm lẫn ô cũ 2,5 mm, buộc editor phục hồi hai PNG từ ZIP và đối chiếu SHA của Draw. Mọi thao tác ghi chỉ đến cổng QA trong bộ nhớ hoặc thư mục kết quả cục bộ.
 
 ## Danh sách mẫu cắt dán dạng gọn `?lite=1` (2026-12-10)
 - Sự cố: `GET /api/tinix/collage-templates` trả dữ liệu đầy đủ của mọi mẫu (ảnh nhúng base64) trong một chuỗi JSON. Ở 17 mẫu chuỗi đã ~525 triệu ký tự, sát giới hạn chuỗi V8 (~537 triệu); thêm mẫu thứ 18 (~21,5 MB) làm service báo `Invalid string length` (500) và trang chủ không tải được mẫu nào. Trình duyệt cũng không parse nổi chuỗi cỡ đó.

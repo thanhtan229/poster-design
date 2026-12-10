@@ -195,7 +195,7 @@ export function polygonArea(p: Pt[]): number {
   return a / 2
 }
 
-function distToSegment(p: Pt, a: Pt, b: Pt): number {
+export function distToSegment(p: Pt, a: Pt, b: Pt): number {
   const dx = b[0] - a[0], dy = b[1] - a[1]
   const l2 = dx * dx + dy * dy
   let t = l2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0
@@ -296,6 +296,11 @@ function fillCutHoles(mask: Uint8Array, width: number, height: number, placement
 
 /** Dựng SVG đường cắt: mm, tỉ lệ 1:1, lớp "Cat" (đỏ) cho đường cắt và "Can" (xanh) cho dấu căn. */
 export function buildCutSvg(o: CutSvgOptions): CutResult {
+  return serializeCutSvg(o, traceCutContours(o))
+}
+
+// [TINIX] Trace in packed print pixels. A forced level of zero extracts the original outline.
+export function traceCutContours(o: CutSvgOptions, original = false): Pt[][] {
   const { width, height, dpi } = o
   const mmPerPx = 25.4 / dpi
   const mask = new Uint8Array(width * height)
@@ -303,14 +308,23 @@ export function buildCutSvg(o: CutSvgOptions): CutResult {
   for (const placement of o.placements) {
     if (placement.cutOuterOnly === true) fillCutHoles(mask, width, height, placement)
   }
-  const field = smoothField(signedDistance(mask, width, height), width, height, o.smoothPx === undefined ? 1.2 : o.smoothPx)
+  // [TINIX] Close contours at the edge of a full-bleed sheet.
+  const touchesEdge = mask.subarray(0, width).includes(1) || mask.subarray(mask.length - width).includes(1) ||
+    mask.some((pixel, i) => pixel === 1 && (i % width === 0 || i % width === width - 1))
+  const pad = touchesEdge ? 1 : 0
+  const fieldWidth = width + 2 * pad, fieldHeight = height + 2 * pad
+  const fieldMask = pad ? new Uint8Array(fieldWidth * fieldHeight) : mask
+  if (pad) {
+    for (let y = 0; y < height; y++) fieldMask.set(mask.subarray(y * width, (y + 1) * width), (y + pad) * fieldWidth + pad)
+  }
+  const field = smoothField(signedDistance(fieldMask, fieldWidth, fieldHeight), fieldWidth, fieldHeight, o.smoothPx === undefined ? 1.2 : o.smoothPx)
   const defaultInset = (o.defaultInsetMm === undefined ? 0.3 : o.defaultInsetMm) / mmPerPx
   const tol = (o.toleranceMm === undefined ? 0.05 : o.toleranceMm) / mmPerPx
   const minArea = (o.minAreaMm2 === undefined ? 1.5 : o.minAreaMm2) / (mmPerPx * mmPerPx)
   // nhóm mảnh theo khoảng lùi để mỗi mức chỉ dò một lần
   const groups = new Map<number, CutPlacement[]>()
   for (const p of o.placements) {
-    const inset = p.cutInset && p.cutInset > 0 ? p.cutInset : defaultInset
+    const inset = original ? 0 : p.cutInset && p.cutInset > 0 ? p.cutInset : defaultInset
     const k = Math.round(inset * 100) / 100
     const g = groups.get(k)
     if (g) g.push(p)
@@ -318,16 +332,24 @@ export function buildCutSvg(o: CutSvgOptions): CutResult {
   }
   const kept: Pt[][] = []
   groups.forEach((ps, inset) => {
-    const loops = traceLevel(field, width, height, inset)
-    for (const loop of loops) {
+    const loops = traceLevel(field, fieldWidth, fieldHeight, inset)
+    for (const points of loops) {
+      const loop: Pt[] = pad ? points.map(([x, y]) => [Math.max(0, Math.min(width, x - pad)), Math.max(0, Math.min(height, y - pad))]) : points
       const area = Math.abs(polygonArea(loop))
       if (area < minArea) continue
       const [px, py] = loop[0]
       const owner = ps.some((p) => px >= p.x - 6 && px <= p.x + p.width + 6 && py >= p.y - 6 && py <= p.y + p.height + 6)
-      if (owner) kept.push(simplifyClosed(loop, tol))
+      if (original || owner) kept.push(simplifyClosed(loop, tol))
     }
   })
-  kept.sort((a, b) => Math.abs(polygonArea(a)) - Math.abs(polygonArea(b))) // mảnh nhỏ trước
+  return kept
+}
+
+// [TINIX] Serialize the same final contours consumed by the assembly overlay.
+export function serializeCutSvg(o: Pick<CutSvgOptions, 'width' | 'height' | 'dpi' | 'marks' | 'title'>, contours: Pt[][]): CutResult {
+  const {width, height, dpi} = o
+  const mmPerPx = 25.4 / dpi
+  const kept = [...contours].sort((a, b) => Math.abs(polygonArea(a)) - Math.abs(polygonArea(b)))
   const fmt = (n: number) => (Math.round(n * mmPerPx * 1000) / 1000).toString()
   let perimeter = 0
   const paths = kept.map((loop) => {

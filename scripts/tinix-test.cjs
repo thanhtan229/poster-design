@@ -29,6 +29,7 @@ const suites = [
   { name: 'Bộ nhớ đệm tờ in', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'print-artifact-cache.ts'], cwd: root }, // [TINIX]
   { name: 'Xuất lại JPG sau HTTP 408', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'print-jpg-retry.ts'], cwd: root }, // [TINIX]
   { name: 'Kế hoạch in cắt dán (collage-print)', args: [path.join(root, 'scripts/tinix-collage-print-test.cjs')], cwd: root },
+  { name: 'F02: danh sách định dạng xuất in', args: ['--test', path.join(root, 'scripts/tinix-selftest/frame-photo-formats.test.cjs')], cwd: root }, // [TINIX]
   { name: 'Thư viện: sửa, lưu đè, xóa thành phần và chất liệu', args: [path.join(root, 'scripts/tinix-selftest/run-ts.cjs'), 'library.ts'], cwd: root },
   { name: 'Tách phần tử: chữ kèm khung', args: [path.join(root, 'scripts/tinix-extract-assets-test.cjs')], cwd: root },
   { name: 'Đổi màu chính ảnh PNG', args: [path.join(root, 'scripts/tinix-recolor-test.cjs')], cwd: root },
